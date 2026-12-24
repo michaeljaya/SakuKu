@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pine_primary">#0E4D3B</color>
+    <color name="pine_deep">#0A382B</color>
+    <color name="lime_accent">#B8F255</color>
+    <color name="canvas_light">#F4F6F5</color>
+    <color name="canvas_dark">#0B110E</color>
+</resources>

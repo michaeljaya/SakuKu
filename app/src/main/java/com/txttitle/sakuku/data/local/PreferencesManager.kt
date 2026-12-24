@@ -1,0 +1,146 @@
+package com.txttitle.sakuku.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.sakuKuDataStore: DataStore<Preferences> by preferencesDataStore(name = "sakuku_v2_prefs")
+
+data class UserPrefs(
+    val displayName: String = "",
+    val defaultKantong: String = "Tunai",
+    val batasPengeluaran: Long = 0L,
+    val darkMode: Boolean = false,
+    val hideBalance: Boolean = false,
+    val notifReaderEnabled: Boolean = false,
+    val notifAutoSave: Boolean = true,
+    val allowedNotifApps: Set<String> = DEFAULT_PAYMENT_PACKAGES,
+    val lastSyncEpochMs: Long = 0L,
+    val guestMode: Boolean = false,
+)
+
+val DEFAULT_PAYMENT_PACKAGES: Set<String> = setOf(
+    "com.bca",
+    "com.bca.mybca.omni.android",
+    "id.bmri.livin",
+    "id.co.bri.brimo",
+    "src.com.bni",
+    "id.co.bni.wondr",
+    "com.gojek.app",
+    "com.gojek.gopay",
+    "ovo.id",
+    "com.shopee.id",
+    "com.shopeepay.id",
+    "id.dana",
+    "id.co.bankbkemobile.digitalbank", // SeaBank
+    "com.jago.digitalBanking",
+)
+
+val KANTONG_LIST = listOf("Tunai", "Bank BCA", "GoPay", "OVO", "ShopeePay")
+val KATEGORI_PENGELUARAN = listOf(
+    "Makan & Minum",
+    "Transportasi",
+    "Tagihan",
+    "Belanja",
+    "Kesehatan",
+    "Lainnya",
+)
+val KATEGORI_PEMASUKAN = listOf("Gaji", "Bonus", "Lainnya")
+
+class PreferencesManager(private val context: Context) {
+    private object Keys {
+        val DISPLAY_NAME = stringPreferencesKey("user_display_name")
+        val DEFAULT_KANTONG = stringPreferencesKey("default_kantong")
+        val BATAS_PENGELUARAN = longPreferencesKey("batas_pengeluaran")
+        val DARK_MODE = booleanPreferencesKey("dark_mode")
+        val HIDE_BALANCE = booleanPreferencesKey("hide_balance")
+        val NOTIF_READER_ENABLED = booleanPreferencesKey("notif_reader_enabled")
+        val NOTIF_AUTO_SAVE = booleanPreferencesKey("notif_auto_save")
+        val ALLOWED_NOTIF_APPS = stringSetPreferencesKey("allowed_notif_apps")
+        val LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
+        val GUEST_MODE = booleanPreferencesKey("guest_mode")
+    }
+
+    val prefsFlow: Flow<UserPrefs> = context.sakuKuDataStore.data.map { p ->
+        UserPrefs(
+            displayName = p[Keys.DISPLAY_NAME] ?: "",
+            defaultKantong = p[Keys.DEFAULT_KANTONG] ?: "Tunai",
+            batasPengeluaran = p[Keys.BATAS_PENGELUARAN] ?: 0L,
+            darkMode = p[Keys.DARK_MODE] ?: false,
+            hideBalance = p[Keys.HIDE_BALANCE] ?: false,
+            notifReaderEnabled = p[Keys.NOTIF_READER_ENABLED] ?: false,
+            notifAutoSave = p[Keys.NOTIF_AUTO_SAVE] ?: true,
+            allowedNotifApps = p[Keys.ALLOWED_NOTIF_APPS] ?: DEFAULT_PAYMENT_PACKAGES,
+            lastSyncEpochMs = p[Keys.LAST_SYNC_MS] ?: 0L,
+            guestMode = p[Keys.GUEST_MODE] ?: false,
+        )
+    }
+
+    suspend fun getCurrent(): UserPrefs = prefsFlow.first()
+
+    suspend fun updateDisplayName(name: String) {
+        context.sakuKuDataStore.edit { it[Keys.DISPLAY_NAME] = name.trim() }
+    }
+
+    suspend fun updatePreferences(defaultKantong: String, batasPengeluaran: Long) {
+        context.sakuKuDataStore.edit {
+            it[Keys.DEFAULT_KANTONG] = defaultKantong
+            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun setDarkMode(enabled: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.DARK_MODE] = enabled }
+    }
+
+    suspend fun setHideBalance(hidden: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.HIDE_BALANCE] = hidden }
+    }
+
+    suspend fun setNotifReader(enabled: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.NOTIF_READER_ENABLED] = enabled }
+    }
+
+    suspend fun setNotifAutoSave(autoSave: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.NOTIF_AUTO_SAVE] = autoSave }
+    }
+
+    suspend fun setAllowedNotifApps(packages: Set<String>) {
+        context.sakuKuDataStore.edit { it[Keys.ALLOWED_NOTIF_APPS] = packages }
+    }
+
+    suspend fun setLastSyncMs(epochMs: Long) {
+        context.sakuKuDataStore.edit { it[Keys.LAST_SYNC_MS] = epochMs }
+    }
+
+    suspend fun setGuestMode(guest: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.GUEST_MODE] = guest }
+    }
+
+    suspend fun applyRemoteProfile(
+        displayName: String,
+        defaultKantong: String,
+        batasPengeluaran: Long,
+        darkMode: Boolean,
+        hideBalance: Boolean,
+        notifReaderEnabled: Boolean,
+    ) {
+        context.sakuKuDataStore.edit {
+            if (displayName.isNotBlank()) it[Keys.DISPLAY_NAME] = displayName
+            it[Keys.DEFAULT_KANTONG] = defaultKantong
+            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran
+            it[Keys.DARK_MODE] = darkMode
+            it[Keys.HIDE_BALANCE] = hideBalance
+            it[Keys.NOTIF_READER_ENABLED] = notifReaderEnabled
+        }
+    }
+}
