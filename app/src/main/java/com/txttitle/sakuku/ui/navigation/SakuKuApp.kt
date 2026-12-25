@@ -1,17 +1,24 @@
 package com.txttitle.sakuku.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
@@ -20,15 +27,14 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -41,9 +47,21 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.txttitle.sakuku.data.local.TxSource
-import com.txttitle.sakuku.ui.components.GlassSlidingNavBar
-import com.txttitle.sakuku.ui.components.NavDockItem
+import com.txttitle.sakuku.materialglass.glass.GlassOverlayLayer
+import com.txttitle.sakuku.materialglass.glass.LiquidItem
+import com.txttitle.sakuku.materialglass.glass.LiquidTabBar
+import com.txttitle.sakuku.materialglass.glass.LiquidToast
+import com.txttitle.sakuku.materialglass.glass.LocalGlassOpacity
+import com.txttitle.sakuku.materialglass.glass.LocalOverlayHost
+import com.txttitle.sakuku.materialglass.glass.OverlayHost
+import com.txttitle.sakuku.materialglass.glass.ProgressiveBlurEdge
+import com.txttitle.sakuku.materialglass.glass.glassBackdrop
+import com.txttitle.sakuku.materialglass.glass.rememberGlassBackdrop
 import com.txttitle.sakuku.ui.components.PeriodPickerSheet
+import com.txttitle.sakuku.ui.theme.LimeAccent
+import com.txttitle.sakuku.ui.theme.PineDeep
+import com.txttitle.sakuku.ui.theme.PinePrimary
+import androidx.compose.ui.graphics.Color
 import com.txttitle.sakuku.ui.screens.AkunScreen
 import com.txttitle.sakuku.ui.screens.AnalisisScreen
 import com.txttitle.sakuku.ui.screens.AuthScreen
@@ -55,7 +73,6 @@ import com.txttitle.sakuku.ui.screens.RiwayatScreen
 import com.txttitle.sakuku.ui.screens.ScanReceiptScreen
 import com.txttitle.sakuku.ui.screens.SplashScreen
 import com.txttitle.sakuku.ui.screens.VoiceInputSheet
-import dev.chrisbanes.haze.HazeState
 
 object SakuKuRoutes {
     const val SPLASH = "splash"
@@ -71,6 +88,15 @@ object SakuKuRoutes {
 
     fun detail(id: String) = "detail/$id"
     fun edit(id: String) = "edit/$id"
+
+    fun tabOrder(route: String?): Int = when (route) {
+        BERANDA -> 0
+        RIWAYAT -> 1
+        CATAT -> 2
+        ANALISIS -> 3
+        AKUN -> 4
+        else -> -1
+    }
 }
 
 @Composable
@@ -82,28 +108,53 @@ fun SakuKuApp(
     onDarkStatusBarChanged: (Boolean) -> Unit = {},
 ) {
     val navController = rememberNavController()
-    val state by viewModel.uiState.collectAsState()
-    val sharedImageUri by viewModel.pendingSharedImageUri.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val hazeState = remember { HazeState() }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sharedImageUri by viewModel.pendingSharedImageUri.collectAsStateWithLifecycle()
+    val rootBackdrop = rememberGlassBackdrop()
+    val overlays = remember { OverlayHost() }
+    var toastMessage by remember { mutableStateOf("") }
+    var showToast by remember { mutableStateOf(false) }
 
     var showPeriodPicker by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
-    var splashDone by remember { mutableStateOf(false) }
+    val skipSplash = remember {
+        viewModel.hasShownSplash || sharedImageUri != null || !deepLinkRoute.isNullOrBlank() || !deepLinkTxId.isNullOrBlank()
+    }
+    var splashDone by remember { mutableStateOf(skipSplash) }
+    var pendingTabIndex by remember { mutableStateOf<Int?>(null) }
+    val startRoute = remember {
+        if (!skipSplash) {
+            SakuKuRoutes.SPLASH
+        } else if (state.isLoggedIn || state.prefs.guestMode) {
+            SakuKuRoutes.BERANDA
+        } else {
+            SakuKuRoutes.AUTH
+        }
+    }
 
+    val tabRoutes = remember {
+        listOf(
+            SakuKuRoutes.BERANDA,
+            SakuKuRoutes.RIWAYAT,
+            SakuKuRoutes.CATAT,
+            SakuKuRoutes.ANALISIS,
+            SakuKuRoutes.AKUN,
+        )
+    }
     val navItems = remember {
         listOf(
-            NavDockItem(SakuKuRoutes.BERANDA, "Beranda", Icons.Rounded.Home),
-            NavDockItem(SakuKuRoutes.RIWAYAT, "Riwayat", Icons.AutoMirrored.Rounded.ReceiptLong),
-            NavDockItem(SakuKuRoutes.CATAT, "Catat", Icons.Rounded.Add, isAccentCenter = true),
-            NavDockItem(SakuKuRoutes.ANALISIS, "Analisis", Icons.Rounded.BarChart),
-            NavDockItem(SakuKuRoutes.AKUN, "Akun", Icons.Rounded.Person),
+            LiquidItem("Beranda", Icons.Rounded.Home),
+            LiquidItem("Riwayat", Icons.AutoMirrored.Rounded.ReceiptLong),
+            LiquidItem("Catat", Icons.Rounded.Add),
+            LiquidItem("Analisis", Icons.Rounded.BarChart),
+            LiquidItem("Akun", Icons.Rounded.Person),
         )
     }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            toastMessage = msg
+            showToast = true
         }
     }
 
@@ -130,48 +181,89 @@ fun SakuKuApp(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val selectedTabIndex = navItems.indexOfFirst { it.route == currentRoute }
-    val showBottomDock = selectedTabIndex >= 0
+    val showBottomDock = SakuKuRoutes.tabOrder(currentRoute) >= 0
+
+    LaunchedEffect(currentRoute) {
+        val currentIdx = tabRoutes.indexOf(currentRoute)
+        if (currentIdx >= 0 && pendingTabIndex == currentIdx) {
+            pendingTabIndex = null
+        } else if (currentIdx < 0) {
+            pendingTabIndex = null
+        }
+    }
 
     LaunchedEffect(currentRoute, state.prefs.darkMode) {
         onDarkStatusBarChanged(state.prefs.darkMode || currentRoute == SakuKuRoutes.AUTH)
     }
 
-    // Real dynamic scroll clearance so last item on every tab sits cleanly above the raised floating capsule dock
     val systemNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomDockClearance = systemNavBottom + 120.dp
+    val systemStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottomDockClearance = systemNavBottom + 108.dp
+    val screenBackground = MaterialTheme.colorScheme.background
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
+    CompositionLocalProvider(
+        LocalOverlayHost provides overlays,
+        LocalGlassOpacity provides 0.68f,
+    ) {
+        Scaffold(
+            containerColor = screenBackground,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = if (showBottomDock) 94.dp else 16.dp),
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            NavHost(
-                navController = navController,
-                startDestination = SakuKuRoutes.SPLASH,
-                modifier = Modifier.fillMaxSize(),
-                enterTransition = { fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 28 } },
-                exitTransition = { fadeOut(tween(140)) },
-                popEnterTransition = { fadeIn(tween(180)) },
-                popExitTransition = { fadeOut(tween(160)) },
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .glassBackdrop(rootBackdrop, screenBackground),
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = startRoute,
+                        modifier = Modifier.fillMaxSize(),
+                enterTransition = {
+                    val from = SakuKuRoutes.tabOrder(initialState.destination.route)
+                    val to = SakuKuRoutes.tabOrder(targetState.destination.route)
+                    when {
+                        initialState.destination.route == SakuKuRoutes.SPLASH -> fadeIn(tween(180))
+                        from >= 0 && to >= 0 && from != to -> {
+                            val dir = if (to > from) 1 else -1
+                            slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 10 * dir } +
+                                fadeIn(tween(160))
+                        }
+                        else -> slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it }
+                    }
+                },
+                exitTransition = {
+                    val from = SakuKuRoutes.tabOrder(initialState.destination.route)
+                    val to = SakuKuRoutes.tabOrder(targetState.destination.route)
+                    when {
+                        initialState.destination.route == SakuKuRoutes.SPLASH -> fadeOut(tween(140))
+                        from >= 0 && to >= 0 && from != to -> {
+                            val dir = if (to > from) -1 else 1
+                            slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { it / 10 * dir } +
+                                fadeOut(tween(120))
+                        }
+                        else -> slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } +
+                            fadeOut(tween(180))
+                    }
+                },
+                popEnterTransition = {
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(180))
+                },
+                popExitTransition = {
+                    slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it }
+                },
             ) {
                 composable(SakuKuRoutes.SPLASH) {
                     SplashScreen(
                         onFinished = {
+                            viewModel.markSplashShown()
                             splashDone = true
-                            val target = if (state.isLoggedIn || state.prefs.guestMode) {
+                            val latest = viewModel.uiState.value
+                            val target = if (latest.isLoggedIn || latest.prefs.guestMode) {
                                 SakuKuRoutes.BERANDA
                             } else {
                                 SakuKuRoutes.AUTH
@@ -186,9 +278,9 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.AUTH) {
                     AuthScreen(
                         isLoading = state.isSyncing,
-                        onSignIn = { email, password, onErr ->
-                            viewModel.signIn(
-                                email = email,
+                        onSignIn = { username, password, onErr ->
+                            viewModel.signInWithUsername(
+                                username = username,
                                 password = password,
                                 onSuccess = {
                                     navController.navigate(SakuKuRoutes.BERANDA) {
@@ -198,20 +290,43 @@ fun SakuKuApp(
                                 onError = onErr,
                             )
                         },
-                        onSignUp = { name, email, password, onOk, onErr ->
-                            viewModel.signUp(
+                        onSignUp = { name, username, password, onOk, onErr ->
+                            viewModel.signUpWithUsername(
                                 displayName = name,
-                                email = email,
+                                username = username,
                                 password = password,
-                                onSuccess = { msg ->
-                                    if (viewModel.uiState.value.isLoggedIn) {
+                                onSuccess = { msg, recoveryCode ->
+                                    if (viewModel.uiState.value.isLoggedIn && recoveryCode == null) {
                                         navController.navigate(SakuKuRoutes.BERANDA) {
                                             popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
                                         }
                                     } else {
-                                        onOk(msg)
+                                        onOk(msg, recoveryCode)
                                     }
                                 },
+                                onError = onErr,
+                            )
+                        },
+                        onEnterApp = {
+                            navController.navigate(SakuKuRoutes.BERANDA) {
+                                popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
+                            }
+                        },
+                        onChangePassword = { username, oldPass, newPass, onOk, onErr ->
+                            viewModel.changePasswordWithOld(
+                                username = username,
+                                oldPassword = oldPass,
+                                newPassword = newPass,
+                                onSuccess = onOk,
+                                onError = onErr,
+                            )
+                        },
+                        onResetPassword = { username, code, newPass, onOk, onErr ->
+                            viewModel.resetPasswordWithRecoveryCode(
+                                username = username,
+                                recoveryCode = code,
+                                newPassword = newPass,
+                                onSuccess = onOk,
                                 onError = onErr,
                             )
                         },
@@ -228,9 +343,10 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.BERANDA) {
                     BerandaScreen(
                         state = state,
-                        hazeState = hazeState,
                         bottomContentPadding = bottomDockClearance,
+                        loadAvatarSignedUrl = viewModel::getAvatarSignedUrl,
                         onToggleHideBalance = viewModel::toggleHideBalance,
+                        onToggleDarkMode = viewModel::toggleDarkMode,
                         onOpenPeriodPicker = { showPeriodPicker = true },
                         onSyncNow = { viewModel.syncNow(silent = false) },
                         onNavigateRiwayat = { navigateTab(navController, SakuKuRoutes.RIWAYAT) },
@@ -244,7 +360,6 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.RIWAYAT) {
                     RiwayatScreen(
                         state = state,
-                        hazeState = hazeState,
                         bottomContentPadding = bottomDockClearance,
                         onOpenPeriodPicker = { showPeriodPicker = true },
                         onNavigateCatat = { navigateTab(navController, SakuKuRoutes.CATAT) },
@@ -255,7 +370,6 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.CATAT) {
                     CatatScreen(
                         defaultKantong = state.prefs.defaultKantong,
-                        hazeState = hazeState,
                         bottomContentPadding = bottomDockClearance,
                         onOpenScan = { navController.navigate(SakuKuRoutes.SCAN) },
                         onOpenVoice = { showVoiceSheet = true },
@@ -278,7 +392,6 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.ANALISIS) {
                     AnalisisScreen(
                         state = state,
-                        hazeState = hazeState,
                         bottomContentPadding = bottomDockClearance,
                         onOpenPeriodPicker = { showPeriodPicker = true },
                         onOpenDetail = { id -> navController.navigate(SakuKuRoutes.detail(id)) },
@@ -289,11 +402,16 @@ fun SakuKuApp(
                 composable(SakuKuRoutes.AKUN) {
                     AkunScreen(
                         state = state,
-                        hazeState = hazeState,
                         bottomContentPadding = bottomDockClearance,
+                        loadAvatarSignedUrl = viewModel::getAvatarSignedUrl,
+                        checkHasRecoveryCode = viewModel::hasRecoveryCode,
+                        onGenerateRecoveryCode = viewModel::generateRecoveryCode,
+                        onChangePassword = viewModel::changePasswordLoggedIn,
+                        onPickAvatar = viewModel::saveAvatar,
+                        onResetAvatar = viewModel::resetAvatar,
                         onSaveDisplayName = viewModel::saveDisplayName,
                         onSaveBudgetPreferences = viewModel::saveBudgetPreferences,
-                        onToggleDarkMode = viewModel::toggleDarkMode,
+                        onToggleHideBalance = viewModel::toggleHideBalance,
                         onToggleNotifReader = viewModel::setNotifReaderEnabled,
                         onToggleNotifAutoSave = viewModel::setNotifAutoSave,
                         onToggleAllowedApp = viewModel::toggleAllowedNotifApp,
@@ -313,7 +431,8 @@ fun SakuKuApp(
                     arguments = listOf(navArgument("id") { type = NavType.StringType }),
                 ) { entry ->
                     val id = entry.arguments?.getString("id") ?: return@composable
-                    val txWithItems by viewModel.observeTransaction(id).collectAsState(initial = null)
+                    val txFlow = remember(id) { viewModel.observeTransaction(id) }
+                    val txWithItems by txFlow.collectAsStateWithLifecycle(initialValue = null)
                     DetailScreen(
                         data = txWithItems,
                         loadReceiptSignedUrl = viewModel::getReceiptSignedUrl,
@@ -332,7 +451,8 @@ fun SakuKuApp(
                     arguments = listOf(navArgument("id") { type = NavType.StringType }),
                 ) { entry ->
                     val id = entry.arguments?.getString("id") ?: return@composable
-                    val txWithItems by viewModel.observeTransaction(id).collectAsState(initial = null)
+                    val txFlow = remember(id) { viewModel.observeTransaction(id) }
+                    val txWithItems by txFlow.collectAsStateWithLifecycle(initialValue = null)
                     EditTransaksiScreen(
                         existing = txWithItems?.transaction,
                         onBack = { navController.popBackStack() },
@@ -381,54 +501,97 @@ fun SakuKuApp(
                     )
                 }
             }
+                }
 
-            if (showBottomDock) {
-                Box(
+                AnimatedVisibility(
+                    visible = showBottomDock,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        ProgressiveBlurEdge(
+                            backdrop = rootBackdrop,
+                            tint = screenBackground,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(systemStatusTop + 16.dp),
+                            fromTop = true,
+                        )
+                        ProgressiveBlurEdge(
+                            backdrop = rootBackdrop,
+                            tint = screenBackground,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(systemNavBottom + 54.dp),
+                            fromTop = false,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showBottomDock,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 },
+                    exit = fadeOut(tween(120)) + slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 2 },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
-                    GlassSlidingNavBar(
+                    val selectedTabIndex = pendingTabIndex ?: tabRoutes.indexOf(currentRoute).coerceAtLeast(0)
+                    LiquidTabBar(
                         items = navItems,
-                        selectedIndex = selectedTabIndex,
-                        hazeState = hazeState,
-                        onSelect = { item -> navigateTab(navController, item.route) },
+                        selected = selectedTabIndex,
+                        onSelect = { idx ->
+                            val targetRoute = tabRoutes.getOrNull(idx) ?: return@LiquidTabBar
+                            pendingTabIndex = idx
+                            if (targetRoute != currentRoute) {
+                                navigateTab(navController, targetRoute)
+                            }
+                        },
+                        backdrop = rootBackdrop,
+                        activePillColor = if (state.prefs.darkMode) LimeAccent else PinePrimary,
+                        activeInkColor = if (state.prefs.darkMode) PineDeep else Color.White,
+                        heldInkColor = if (state.prefs.darkMode) LimeAccent else PinePrimary,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                // material-glass frosted LiquidSheet for period selection (replaces ModalBottomSheet)
+                PeriodPickerSheet(
+                    visible = showPeriodPicker,
+                    backdrop = rootBackdrop,
+                    options = state.periodOptions,
+                    selected = state.selectedPeriod,
+                    onSelect = viewModel::selectPeriod,
+                    onDismiss = { showPeriodPicker = false },
+                )
+
+                // Dynamic-Island frosted banner toast with icon and tap-to-dismiss
+                LiquidToast(
+                    visible = showToast,
+                    message = toastMessage,
+                    onDismiss = { showToast = false },
+                )
+
+                // Hosting layer for LiquidAlert, LiquidMenu, LiquidToast (must be last sibling of backdrop)
+                GlassOverlayLayer(overlays, rootBackdrop)
             }
         }
-    }
-
-    if (showPeriodPicker) {
-        PeriodPickerSheet(
-            options = state.periodOptions,
-            selected = state.selectedPeriod,
-            onSelect = viewModel::selectPeriod,
-            onDismiss = { showPeriodPicker = false },
-        )
     }
 
     if (showVoiceSheet) {
         VoiceInputSheet(
             parseVoiceSmart = viewModel::parseVoiceSmart,
             onSaveAll = { items ->
-                items.forEach { dto ->
-                    viewModel.saveTransaction(
-                        judul = dto.judul,
-                        nominal = dto.nominal,
-                        tipe = dto.tipe,
-                        kategori = dto.kategori,
-                        kantong = dto.kantong,
-                        catatan = dto.catatan,
-                        isPrioritas = dto.isPrioritas,
-                        source = TxSource.VOICE,
-                    )
-                }
-                showVoiceSheet = false
-                if (currentRoute != SakuKuRoutes.BERANDA) {
-                    navigateTab(navController, SakuKuRoutes.BERANDA)
+                viewModel.saveTransactionsBatch(items, TxSource.VOICE) {
+                    showVoiceSheet = false
+                    if (currentRoute != SakuKuRoutes.BERANDA) {
+                        navigateTab(navController, SakuKuRoutes.BERANDA)
+                    }
                 }
             },
             onDismiss = { showVoiceSheet = false },

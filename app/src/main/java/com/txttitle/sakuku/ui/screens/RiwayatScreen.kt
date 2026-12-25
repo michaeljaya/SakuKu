@@ -40,13 +40,10 @@ import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 @Composable
 fun RiwayatScreen(
     state: MainUiState,
-    hazeState: HazeState,
     bottomContentPadding: Dp = 136.dp,
     onOpenPeriodPicker: () -> Unit,
     onNavigateCatat: () -> Unit,
@@ -72,7 +69,6 @@ fun RiwayatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .hazeSource(hazeState)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -136,19 +132,17 @@ fun RiwayatScreen(
                     }
                 },
                 activeBgColor = { idx ->
-                    when {
-                        idx == 1 -> ext.expenseBg
-                        idx == 2 -> ext.incomeBg
-                        ext.isDark -> LimeAccent
-                        else -> PinePrimary
+                    when (idx) {
+                        1 -> Color(0xFFD61F45)
+                        2 -> Color(0xFF15803D)
+                        else -> ext.accent
                     }
                 },
                 activeTextColor = { idx ->
-                    when {
-                        idx == 1 -> ext.expense
-                        idx == 2 -> ext.income
-                        ext.isDark -> PineDeep
-                        else -> Color.White
+                    when (idx) {
+                        1 -> Color.White
+                        2 -> Color.White
+                        else -> ext.onAccent
                     }
                 },
                 height = 44.dp,

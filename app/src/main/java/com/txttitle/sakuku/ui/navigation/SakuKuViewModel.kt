@@ -63,6 +63,13 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingSharedImageUri = MutableStateFlow<Uri?>(null)
     val pendingSharedImageUri = _pendingSharedImageUri.asStateFlow()
 
+    var hasShownSplash: Boolean = false
+        private set
+
+    fun markSplashShown() {
+        hasShownSplash = true
+    }
+
     private val authInfoFlow = repo.sessionStatusFlow.combine(repo.prefsFlow) { status, prefs ->
         val loggedIn = status is SessionStatus.Authenticated
         Pair(loggedIn, prefs)
@@ -116,6 +123,26 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun getReceiptSignedUrl(remotePath: String): String? = repo.getReceiptSignedUrl(remotePath)
 
+    suspend fun getAvatarSignedUrl(remotePath: String): String? = repo.getAvatarSignedUrl(remotePath)
+
+    fun saveAvatar(uri: Uri) {
+        viewModelScope.launch {
+            val res = repo.saveAvatarFromUri(uri)
+            res.onSuccess {
+                _events.tryEmit("Foto profil diperbarui.")
+            }.onFailure {
+                _events.tryEmit("Gagal menyimpan foto profil.")
+            }
+        }
+    }
+
+    fun resetAvatar() {
+        viewModelScope.launch {
+            repo.resetAvatar()
+            _events.tryEmit("Foto profil dikembalikan ke logo SakuKu.")
+        }
+    }
+
     fun syncNow(silent: Boolean = false) {
         if (repo.currentUserId() == null) {
             if (!silent) _events.tryEmit("Masuk ke akun di tab Akun untuk sinkronisasi otomatis.")
@@ -139,10 +166,10 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun signIn(email: String, password: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun signInWithUsername(username: String, password: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             _isSyncing.value = true
-            val res = repo.signIn(email, password)
+            val res = repo.signInWithUsername(username, password)
             _isSyncing.value = false
             res.onSuccess {
                 _events.tryEmit("Berhasil masuk.")
@@ -158,10 +185,41 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun signUp(displayName: String, email: String, password: String, onSuccess: (String) -> Unit, onError: (String) -> Unit) {
+    fun signUpWithUsername(
+        displayName: String,
+        username: String,
+        password: String,
+        onSuccess: (String, String?) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         viewModelScope.launch {
             _isSyncing.value = true
-            val res = repo.signUp(displayName, email, password)
+            val res = repo.signUpWithUsername(displayName, username, password)
+            _isSyncing.value = false
+            res.onSuccess { outcome ->
+                _events.tryEmit(outcome.message)
+                onSuccess(outcome.message, outcome.recoveryCode)
+            }.onFailure { err ->
+                onError(
+                    SakuKuRepository.friendlyErrorMessage(
+                        err,
+                        "Pendaftaran belum berhasil. Silakan coba lagi sebentar.",
+                    ),
+                )
+            }
+        }
+    }
+
+    fun changePasswordWithOld(
+        username: String,
+        oldPassword: String,
+        newPassword: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val res = repo.changePasswordWithOld(username, oldPassword, newPassword)
             _isSyncing.value = false
             res.onSuccess { msg ->
                 _events.tryEmit(msg)
@@ -170,9 +228,76 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
                 onError(
                     SakuKuRepository.friendlyErrorMessage(
                         err,
-                        "Pendaftaran belum berhasil. Silakan coba lagi sebentar.",
+                        "Gagal mengganti password. Periksa username dan password lama Anda.",
                     ),
                 )
+            }
+        }
+    }
+
+    fun changePasswordLoggedIn(
+        currentPassword: String,
+        newPassword: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val res = repo.changePasswordLoggedIn(currentPassword, newPassword)
+            _isSyncing.value = false
+            res.onSuccess { msg ->
+                _events.tryEmit(msg)
+                onSuccess(msg)
+            }.onFailure { err ->
+                onError(
+                    SakuKuRepository.friendlyErrorMessage(
+                        err,
+                        "Gagal memperbarui password. Periksa kembali password saat ini.",
+                    ),
+                )
+            }
+        }
+    }
+
+    fun resetPasswordWithRecoveryCode(
+        username: String,
+        recoveryCode: String,
+        newPassword: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val res = repo.resetPasswordWithRecoveryCode(username, recoveryCode, newPassword)
+            _isSyncing.value = false
+            res.onSuccess { msg ->
+                _events.tryEmit(msg)
+                onSuccess(msg)
+            }.onFailure { err ->
+                onError(
+                    SakuKuRepository.friendlyErrorMessage(
+                        err,
+                        "Username atau kode pemulihan tidak valid.",
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun hasRecoveryCode(): Boolean = repo.hasRecoveryCode()
+
+    fun generateRecoveryCode(onSuccess: (String) -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = repo.generateAndSaveRecoveryCode()
+            res.onSuccess { code ->
+                onSuccess(code)
+            }.onFailure { err ->
+                val msg = SakuKuRepository.friendlyErrorMessage(
+                    err,
+                    "Tidak dapat membuat kode pemulihan saat ini.",
+                )
+                _events.tryEmit(msg)
+                onError(msg)
             }
         }
     }
@@ -201,6 +326,10 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repo.setDarkMode(enabled)
         }
+    }
+
+    fun toggleDarkMode() {
+        toggleDarkMode(!uiState.value.prefs.darkMode)
     }
 
     fun setNotifReaderEnabled(enabled: Boolean) {
@@ -238,6 +367,33 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repo.saveBudgetPreferences(defaultKantong, batas)
             _events.tryEmit("Preferensi pencatatan disimpan.")
+        }
+    }
+
+    fun saveTransactionsBatch(
+        items: List<com.txttitle.sakuku.data.remote.ParsedVoiceTxDto>,
+        source: String,
+        onDone: () -> Unit = {},
+    ) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            items.forEachIndexed { idx, dto ->
+                repo.saveTransaction(
+                    judul = dto.judul,
+                    nominal = dto.nominal,
+                    tipe = dto.tipe,
+                    kategori = dto.kategori,
+                    kantong = dto.kantong,
+                    tanggalEpochMs = now + idx,
+                    catatan = dto.catatan,
+                    isPrioritas = dto.isPrioritas,
+                    source = source,
+                )
+            }
+            val msg = if (items.size == 1) "Transaksi berhasil dicatat." else "${items.size} transaksi berhasil dicatat."
+            _events.tryEmit(msg)
+            onDone()
         }
     }
 

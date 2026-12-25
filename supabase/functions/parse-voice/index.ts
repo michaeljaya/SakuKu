@@ -1,9 +1,22 @@
 // Mirrored local reference for deployed Supabase Edge Function: parse-voice
-// Note: Live version deployed on project sakuku-v2 (cxhtoeqspwjenuhcwwmy), verify_jwt: true.
+// Deploy with verify_jwt: true on project sakuku-v2 (cxhtoeqspwjenuhcwwmy).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
 const MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+
+const MAX_TRANSCRIPT_LEN = 2_000;
+
+const BASE_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
 
 interface ParsedVoiceTx {
   judul: string;
@@ -13,6 +26,10 @@ interface ParsedVoiceTx {
   kantong: string;
   catatan: string;
   is_prioritas: boolean;
+}
+
+function jsonRes(body: Record<string, unknown>, status = 200): Response {
+  return Response.json(body, { status, headers: BASE_HEADERS });
 }
 
 function localFallback(transcript: string, defaultKantong: string): ParsedVoiceTx[] {
@@ -55,7 +72,7 @@ function localFallback(transcript: string, defaultKantong: string): ParsedVoiceT
       judul: part.slice(0, 80),
       nominal,
       tipe,
-      kategori: tipe === "PEMASUKAN" ? "Lainnya" : "Lainnya",
+      kategori: "Lainnya",
       kantong,
       catatan: `Input suara: "${transcript.slice(0, 120)}"`,
       is_prioritas: false,
@@ -65,15 +82,42 @@ function localFallback(transcript: string, defaultKantong: string): ParsedVoiceT
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: BASE_HEADERS });
+  }
+  if (req.method !== "POST") {
+    return jsonRes({ error: "Metode tidak diizinkan." }, 405);
+  }
+
+  // Defense-in-depth JWT check alongside gateway verify_jwt: true
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader.toLowerCase().startsWith("bearer ")) {
+    return jsonRes({ error: "Autentikasi diperlukan." }, 401);
+  }
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { data: userData, error: authErr } = await userClient.auth.getUser();
+    if (authErr || !userData?.user?.id) {
+      return jsonRes({ error: "Sesi tidak valid." }, 401);
+    }
+  }
+
   try {
     const body = await req.json();
-    const transcript: string = body.transcript ?? "";
-    const defaultKantong: string = body.default_kantong ?? "Tunai";
+    const transcript = String(body.transcript ?? "");
+    const defaultKantong = String(body.default_kantong ?? "Tunai").slice(0, 40);
+
+    if (transcript.length > MAX_TRANSCRIPT_LEN) {
+      return jsonRes({ error: "Transkrip suara terlalu panjang." }, 413);
+    }
 
     if (!GEMINI_API_KEY) {
-      return Response.json({
-        mode: "fallback",
-        warning: "GEMINI_API_KEY belum diatur di Supabase Secrets. Menggunakan parser lokal.",
+      return jsonRes({
+        mode: "local",
+        warning: null,
         transactions: localFallback(transcript, defaultKantong),
       });
     }
@@ -129,9 +173,9 @@ Deno.serve(async (req) => {
     });
 
     if (!res.ok) {
-      return Response.json({
-        mode: "fallback",
-        warning: `Gemini API mengembalikan HTTP ${res.status}. Menggunakan parser lokal.`,
+      return jsonRes({
+        mode: "local",
+        warning: null,
         transactions: localFallback(transcript, defaultKantong),
       });
     }
@@ -139,11 +183,11 @@ Deno.serve(async (req) => {
     const payload = await res.json();
     const rawText = payload?.outputs?.[0]?.content?.[0]?.text ?? payload?.output_text ?? "{}";
     const parsed = JSON.parse(rawText) as { transactions?: ParsedVoiceTx[] };
-    return Response.json({ mode: "gemini", warning: null, transactions: parsed.transactions ?? [] });
-  } catch (err) {
-    return Response.json(
-      { mode: "fallback", warning: String(err), transactions: localFallback("", "Tunai") },
-      { status: 200 },
+    return jsonRes({ mode: "gemini", warning: null, transactions: parsed.transactions ?? [] });
+  } catch {
+    return jsonRes(
+      { mode: "local", warning: null, transactions: localFallback("", "Tunai") },
+      200,
     );
   }
 });

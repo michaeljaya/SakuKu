@@ -1,5 +1,9 @@
 package com.txttitle.sakuku.ui.components
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import com.txttitle.sakuku.data.local.TransactionEntity
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -17,35 +21,49 @@ data class PeriodOption(
 
 object FormatUtils {
     private val idLocale = Locale.forLanguageTag("id-ID")
-    private val intFormatter: NumberFormat
-        get() = NumberFormat.getNumberInstance(idLocale).apply { maximumFractionDigits = 0 }
-    private val percentFormatter: NumberFormat
-        get() = NumberFormat.getNumberInstance(idLocale).apply {
+
+    // Cached ThreadLocal formatters eliminate per-frame allocations inside LazyColumn rows
+    private val intFormatterTL = ThreadLocal.withInitial {
+        NumberFormat.getNumberInstance(idLocale).apply { maximumFractionDigits = 0 }
+    }
+    private val percentFormatterTL = ThreadLocal.withInitial {
+        NumberFormat.getNumberInstance(idLocale).apply {
             minimumFractionDigits = 0
             maximumFractionDigits = 2
         }
+    }
+    private val dateTimeFormatterTL = ThreadLocal.withInitial {
+        SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale)
+    }
+    private val dateShortFormatterTL = ThreadLocal.withInitial {
+        SimpleDateFormat("dd MMM yyyy", idLocale)
+    }
+    private val monthFullFormatterTL = ThreadLocal.withInitial {
+        SimpleDateFormat("MMMM yyyy", idLocale)
+    }
+    private val monthShortFormatterTL = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM yyyy", idLocale)
+    }
 
-    fun formatDigits(value: Long): String = intFormatter.format(kotlin.math.abs(value))
+    fun formatDigits(value: Long): String = intFormatterTL.get()!!.format(kotlin.math.abs(value))
     fun formatRp(value: Long): String = if (value < 0L) "-Rp ${formatDigits(value)}" else "Rp ${formatDigits(value)}"
     fun formatSignedRp(value: Long, tipe: String): String =
         if (tipe == "PEMASUKAN") "+Rp ${formatDigits(value)}" else "-Rp ${formatDigits(value)}"
 
-    fun formatPercent(value: Double): String = "${percentFormatter.format(value)}%"
+    fun formatPercent(value: Double): String = "${percentFormatterTL.get()!!.format(value)}%"
 
-    fun formatDateTime(epochMs: Long): String {
-        val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale)
-        return sdf.format(Date(epochMs))
-    }
-
-    fun formatDateShort(epochMs: Long): String {
-        val sdf = SimpleDateFormat("dd MMM yyyy", idLocale)
-        return sdf.format(Date(epochMs))
-    }
+    fun formatDateTime(epochMs: Long): String = dateTimeFormatterTL.get()!!.format(Date(epochMs))
+    fun formatDateShort(epochMs: Long): String = dateShortFormatterTL.get()!!.format(Date(epochMs))
 
     fun formatInputDigits(raw: String): String {
         val digits = raw.filter { it.isDigit() }.take(12)
         val number = digits.toLongOrNull() ?: return ""
         return formatDigits(number)
+    }
+
+    fun cleanInputDigits(raw: String): String {
+        val stripped = raw.filter { it.isDigit() }.trimStart('0').take(12)
+        return stripped
     }
 
     fun parseInputDigits(formatted: String): Long {
@@ -64,8 +82,8 @@ object FormatUtils {
 
     fun recentPeriods(): List<PeriodOption> {
         val cal = Calendar.getInstance()
-        val fullFmt = SimpleDateFormat("MMMM yyyy", idLocale)
-        val shortFmt = SimpleDateFormat("MMM yyyy", idLocale)
+        val fullFmt = monthFullFormatterTL.get()!!
+        val shortFmt = monthShortFormatterTL.get()!!
         val options = mutableListOf<PeriodOption>()
         repeat(6) {
             val y = cal.get(Calendar.YEAR)
@@ -93,5 +111,49 @@ object FormatUtils {
             cal.timeInMillis = tx.tanggalEpochMs
             cal.get(Calendar.YEAR) == period.year && cal.get(Calendar.MONTH) == period.month
         }
+    }
+}
+
+/**
+ * Formats pure-digit Rupiah strings visually with Indonesian thousand dots ('.')
+ * while keeping cursor position accurate during typing, deleting, and pasting.
+ */
+class RupiahVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val original = text.text
+        if (original.isEmpty()) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val sb = StringBuilder()
+        val origToTrans = IntArray(original.length + 1)
+        var groupIdx = 0
+        for (i in original.indices) {
+            val remaining = original.length - i
+            origToTrans[i] = sb.length
+            sb.append(original[i])
+            groupIdx++
+            if (remaining > 1 && (remaining - 1) % 3 == 0) {
+                sb.append('.')
+            }
+        }
+        origToTrans[original.length] = sb.length
+        val transformed = sb.toString()
+
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                val safe = offset.coerceIn(0, original.length)
+                return origToTrans[safe]
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                val safe = offset.coerceIn(0, transformed.length)
+                var digitsBefore = 0
+                for (i in 0 until safe) {
+                    if (transformed[i].isDigit()) digitsBefore++
+                }
+                return digitsBefore.coerceIn(0, original.length)
+            }
+        }
+        return TransformedText(AnnotatedString(transformed), mapping)
     }
 }

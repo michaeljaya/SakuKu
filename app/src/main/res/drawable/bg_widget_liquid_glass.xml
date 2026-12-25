@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Crisp optical rim matching material-glass -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="22dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#8CFFFFFF"
+                android:centerColor="#32FFFFFF"
+                android:endColor="#50FFFFFF" />
+        </shape>
+    </item>
+    <!-- Translucent dark-pine frosted glass body for crisp contrast over wallpapers -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="21dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#780D1F19"
+                android:endColor="#82081410"
+                android:startColor="#62203A31" />
+        </shape>
+    </item>
+    <!-- Top inner specular sheen -->
+    <item
+        android:bottom="44dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <corners
+                android:bottomLeftRadius="14dp"
+                android:bottomRightRadius="14dp"
+                android:topLeftRadius="20dp"
+                android:topRightRadius="20dp" />
+            <gradient
+                android:angle="270"
+                android:endColor="#00FFFFFF"
+                android:startColor="#24FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Crisp monochrome SakuKu wallet silhouette for status bar notifications -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2.5C9.9,2.5 8.1,4.0 7.7,6H16.3C15.9,4.0 14.1,2.5 12,2.5Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M5,7C3.3,7 2,8.3 2,10V18C2,19.7 3.3,21 5,21H19C20.7,21 22,19.7 22,18V16H17.5C15.8,16 14.5,14.7 14.5,13C14.5,11.3 15.8,10 17.5,10H22V10C22,8.3 20.7,7 19,7H5ZM17.5,11.5C16.7,11.5 16,12.2 16,13C16,13.8 16.7,14.5 17.5,14.5H22V11.5H17.5Z" />
+</vector>

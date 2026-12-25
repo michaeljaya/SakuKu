@@ -1,4 +1,5 @@
 *.apk
+*.idsig
 *.aab
 *.dex
 *.class
@@ -11,5 +12,6 @@ local.properties
 captures/
 *.jks
 *.keystore
+keystore.properties
 *.env
 .cxx/

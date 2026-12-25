@@ -1,13 +1,22 @@
 package com.txttitle.sakuku.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,15 +35,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -44,9 +57,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.txttitle.sakuku.materialglass.glass.LiquidAlert
+import com.txttitle.sakuku.materialglass.ui.GlassSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,41 +73,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.compose.AsyncImage
+import com.txttitle.sakuku.R
 import com.txttitle.sakuku.data.local.KANTONG_LIST
 import com.txttitle.sakuku.data.parser.NotificationParser
+import com.txttitle.sakuku.data.security.SecurityUtils
 import com.txttitle.sakuku.notification.PaymentNotificationListenerService
 import com.txttitle.sakuku.ui.components.FormatUtils
 import com.txttitle.sakuku.ui.components.ModernTextField
 import com.txttitle.sakuku.ui.components.PineHeroCard
 import com.txttitle.sakuku.ui.components.SakuKuCard
 import com.txttitle.sakuku.ui.components.StatusBadge
+import com.txttitle.sakuku.ui.components.pressScale
+import com.txttitle.sakuku.ui.components.staggeredEntrance
 import com.txttitle.sakuku.ui.navigation.MainUiState
 import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.OnPineMuted
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
-import com.txttitle.sakuku.ui.theme.SakuKuRadius
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+import java.io.File
 
 @Composable
 fun AkunScreen(
     state: MainUiState,
-    hazeState: HazeState,
     bottomContentPadding: Dp = 136.dp,
+    loadAvatarSignedUrl: suspend (String) -> String?,
+    checkHasRecoveryCode: suspend () -> Boolean = { false },
+    onGenerateRecoveryCode: ((String) -> Unit, (String) -> Unit) -> Unit = { _, _ -> },
+    onChangePassword: (String, String, (String) -> Unit, (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onPickAvatar: (Uri) -> Unit,
+    onResetAvatar: () -> Unit,
     onSaveDisplayName: (String) -> Unit,
     onSaveBudgetPreferences: (String, Long) -> Unit,
-    onToggleDarkMode: (Boolean) -> Unit,
+    onToggleHideBalance: () -> Unit,
     onToggleNotifReader: (Boolean) -> Unit,
     onToggleNotifAutoSave: (Boolean) -> Unit,
     onToggleAllowedApp: (String, Boolean) -> Unit,
@@ -115,213 +144,344 @@ fun AkunScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var isEditingName by remember { mutableStateOf(false) }
+    var avatarModel by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(state.prefs.avatarLocalPath, state.prefs.avatarRemotePath) {
+        val local = state.prefs.avatarLocalPath
+        val remote = state.prefs.avatarRemotePath
+        avatarModel = when {
+            !local.isNullOrBlank() && File(local).exists() -> File(local)
+            !remote.isNullOrBlank() -> loadAvatarSignedUrl(remote)
+            else -> null
+        }
+    }
+
+    val avatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) onPickAvatar(uri)
+    }
+
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var currentPassDraft by remember { mutableStateOf("") }
+    var newPassDraft by remember { mutableStateOf("") }
+    var confirmPassDraft by remember { mutableStateOf("") }
+    var changePassError by remember { mutableStateOf<String?>(null) }
+    var hasRecoveryCode by remember { mutableStateOf(false) }
+    var generatedRecoveryCode by remember { mutableStateOf<String?>(null) }
     var nameDraft by remember(state.prefs.displayName) { mutableStateOf(state.prefs.displayName) }
+
+    LaunchedEffect(state.isLoggedIn) {
+        hasRecoveryCode = if (state.isLoggedIn) checkHasRecoveryCode() else false
+    }
 
     var kantongDraft by remember(state.prefs.defaultKantong) { mutableStateOf(state.prefs.defaultKantong) }
     var batasDraft by remember(state.prefs.batasPengeluaran) {
         mutableStateOf(
-            if (state.prefs.batasPengeluaran > 0L) FormatUtils.formatDigits(state.prefs.batasPengeluaran) else "",
+            if (state.prefs.batasPengeluaran > 0L) state.prefs.batasPengeluaran.toString() else "",
         )
     }
     var showAppWhitelist by remember { mutableStateOf(false) }
 
     val parsedBatasDraft = FormatUtils.parseInputDigits(batasDraft)
     val prefsChanged = kantongDraft != state.prefs.defaultKantong || parsedBatasDraft != state.prefs.batasPengeluaran
-
-    LaunchedEffect(state.prefs.displayName) {
-        if (!isEditingName) nameDraft = state.prefs.displayName
+    val displayName = state.prefs.displayName.ifBlank { "Pengguna" }
+    val subtitleText = when {
+        state.isLoggedIn && state.prefs.username.isNotBlank() -> "@${state.prefs.username}"
+        state.isLoggedIn -> "Akun Terhubung"
+        else -> "Mode Offline"
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .hazeSource(hazeState)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Text(
-                text = "Pengaturan & Profil",
-                style = MaterialTheme.typography.headlineSmall,
+                text = "Akun",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.staggeredEntrance(0),
             )
         }
 
-        // Hero Profile Card
+        // Unified Credit-Card style Profile + Cloud Sync Card
         item {
-            val displayName = state.prefs.displayName.ifBlank { "Pengguna" }
-            PineHeroCard(dark = ext.isDark) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            val statusLabel = if (state.isLoggedIn) "Terhubung" else "Offline"
+            val syncSubtitle = when {
+                state.isSyncing -> "Menyinkronkan..."
+                state.isLoggedIn && state.pendingSyncCount > 0 -> "${state.pendingSyncCount} belum sinkron"
+                state.isLoggedIn -> "Tersinkronisasi"
+                else -> "Backup otomatis"
+            }
+            PineHeroCard(
+                dark = ext.isDark,
+                cornerRadius = 24.dp,
+                modifier = Modifier.staggeredEntrance(1),
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Subtle credit-card arc accent in top-right corner
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .align(Alignment.TopEnd)
+                            .size(116.dp)
+                            .graphicsLayer {
+                                translationX = 36.dp.toPx()
+                                translationY = -36.dp.toPx()
+                            }
                             .clip(CircleShape)
-                            .background(PineDeep),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = FormatUtils.initials(displayName),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = LimeAccent,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    if (isEditingName) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            ModernTextField(
-                                value = nameDraft,
-                                onValueChange = { nameDraft = it.take(40) },
-                                placeholder = "Nama Anda",
-                                onDarkSurface = true,
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (nameDraft.trim().isNotEmpty()) {
-                                    onSaveDisplayName(nameDraft.trim())
-                                    isEditingName = false
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Simpan nama", tint = LimeAccent)
-                        }
-                        IconButton(
-                            onClick = {
-                                nameDraft = state.prefs.displayName
-                                isEditingName = false
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Batal edit nama", tint = OnPineMuted)
-                        }
-                    } else {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = state.userEmail ?: "Mode Offline",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnPineMuted,
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                nameDraft = state.prefs.displayName
-                                isEditingName = true
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(PineDeep),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit nama",
-                                tint = LimeAccent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
+                            .background(Color.White.copy(alpha = 0.06f)),
+                    )
 
-        // Cloud Account Card
-        item {
-            SakuKuCard(cornerRadius = 18.dp) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val avatarInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .pressScale(avatarInteraction, pressedScale = 0.94f)
+                                    .clickable(
+                                        interactionSource = avatarInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            avatarPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                    ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(PineDeep)
+                                        .border(2.dp, Color.White.copy(alpha = 0.34f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.sakuku_launcher_fg),
+                                        contentDescription = "Avatar logo SakuKu",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 1.62f
+                                                scaleY = 1.62f
+                                            },
+                                    )
+                                    if (avatarModel != null) {
+                                        AsyncImage(
+                                            model = avatarModel,
+                                            contentDescription = "Foto profil",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(LimeAccent)
+                                        .border(1.5.dp, PineDeep, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CameraAlt,
+                                        contentDescription = "Ganti foto profil",
+                                        tint = PineDeep,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OnPineMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    StatusBadge(
+                                        label = statusLabel,
+                                        bgColor = if (state.isLoggedIn) LimeAccent else Color(0xFF0A261E),
+                                        textColor = if (state.isLoggedIn) PineDeep else Color.White,
+                                    )
+                                }
+                                if (avatarModel != null) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(onClick = onResetAvatar)
+                                            .padding(vertical = 2.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = OnPineMuted,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Pakai logo SakuKu",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = OnPineMuted,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            IconButton(
+                                onClick = {
+                                    nameDraft = state.prefs.displayName
+                                    showEditNameDialog = true
+                                },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Ubah nama",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.15f)),
+                        )
+
+                        // Credit-card footer strip: Cloud status + compact actions
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
                                 imageVector = if (state.isLoggedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
                                 contentDescription = null,
-                                tint = if (state.isLoggedIn) (if (ext.isDark) LimeAccent else PinePrimary) else ext.textMuted,
+                                tint = if (state.isLoggedIn) LimeAccent else OnPineMuted,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Text(
-                                text = "Akun Cloud",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        StatusBadge(
-                            label = if (state.isLoggedIn) "Terhubung" else "Offline",
-                            bgColor = if (state.isLoggedIn) ext.incomeBg else MaterialTheme.colorScheme.surfaceVariant,
-                            textColor = if (state.isLoggedIn) ext.income else ext.textMuted,
-                        )
-                    }
-
-                    Text(
-                        text = when {
-                            state.isLoggedIn && state.pendingSyncCount > 0 -> "${state.pendingSyncCount} catatan menunggu disinkronkan."
-                            state.isLoggedIn -> "Semua transaksi tersinkronisasi di perangkat dan cloud."
-                            else -> "Masuk ke akun untuk backup otomatis dan sinkronisasi antar perangkat."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textMuted,
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (state.isLoggedIn) {
-                            Button(
-                                onClick = onSyncNow,
-                                enabled = !state.isSyncing,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                    contentColor = if (ext.isDark) PineDeep else Color.White,
-                                ),
-                            ) {
-                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (state.isSyncing) "Menyinkron..." else "Sinkron Sekarang")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SakuKu Cloud",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.4.sp,
+                                    ),
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = syncSubtitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = OnPineMuted,
+                                    maxLines = 1,
+                                )
                             }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier.heightIn(min = 46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, ext.expense.copy(alpha = 0.5f)),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Keluar", tint = ext.expense, modifier = Modifier.size(18.dp))
-                            }
-                        } else {
-                            Button(
-                                onClick = onOpenAuth,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                    contentColor = if (ext.isDark) PineDeep else Color.White,
-                                ),
-                            ) {
-                                Text("Masuk / Daftar", style = MaterialTheme.typography.labelLarge)
+
+                            if (state.isLoggedIn) {
+                                val syncInteraction = remember { MutableInteractionSource() }
+                                val logoutInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = onSyncNow,
+                                    enabled = !state.isSyncing,
+                                    interactionSource = syncInteraction,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .pressScale(syncInteraction),
+                                    shape = RoundedCornerShape(9999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LimeAccent,
+                                        contentColor = PineDeep,
+                                        disabledContainerColor = LimeAccent.copy(alpha = 0.65f),
+                                        disabledContentColor = PineDeep,
+                                    ),
+                                ) {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (state.isSyncing) "..." else "Sinkron",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showLogoutDialog = true },
+                                    interactionSource = logoutInteraction,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .pressScale(logoutInteraction)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFBE123C)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                        contentDescription = "Keluar akun",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            } else {
+                                val authInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = onOpenAuth,
+                                    interactionSource = authInteraction,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .pressScale(authInteraction),
+                                    shape = RoundedCornerShape(9999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LimeAccent,
+                                        contentColor = PineDeep,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "Masuk / Daftar",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
                             }
                         }
                     }
@@ -329,18 +489,21 @@ fun AkunScreen(
             }
         }
 
-        // Preferensi Pencatatan & Tampilan
+        // Preferences Card
         item {
-            SakuKuCard(cornerRadius = 18.dp) {
+            SakuKuCard(
+                cornerRadius = 18.dp,
+                modifier = Modifier.staggeredEntrance(3),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "Preferensi Pencatatan",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Preferensi",
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
 
@@ -356,70 +519,158 @@ fun AkunScreen(
                         value = batasDraft,
                         placeholder = "0 (pakai total pemasukan)",
                         prefix = "Rp ",
+                        isCurrency = true,
                         keyboardType = KeyboardType.Number,
-                        onValueChange = { batasDraft = FormatUtils.formatInputDigits(it) },
+                        onValueChange = { batasDraft = FormatUtils.cleanInputDigits(it) },
                     )
 
+                    val savePrefsInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = { onSaveBudgetPreferences(kantongDraft, parsedBatasDraft) },
                         enabled = prefsChanged,
+                        interactionSource = savePrefsInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
+                            .heightIn(min = 46.dp)
+                            .pressScale(savePrefsInteraction),
+                        shape = RoundedCornerShape(9999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                            contentColor = if (ext.isDark) PineDeep else Color.White,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            disabledContentColor = ext.textMuted,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = ext.disabledBg,
+                            disabledContentColor = ext.disabledFg,
                         ),
                     ) {
                         Text("Simpan Preferensi", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    HorizontalDivider(color = ext.border.copy(alpha = 0.45f))
+                    HorizontalDivider(color = ext.border.copy(alpha = 0.6f))
 
-                    Row(
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.VisibilityOff,
+                        title = "Sembunyikan Saldo",
+                        subtitle = "Tutup nominal di aplikasi dan widget",
+                        checked = state.prefs.hideBalance,
+                        onCheckedChange = { onToggleHideBalance() },
+                    )
+                }
+            }
+        }
+
+        // Account Security Card (logged-in accounts only)
+        if (state.isLoggedIn) {
+            item {
+                SakuKuCard(
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.staggeredEntrance(3),
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DarkMode,
-                            contentDescription = null,
-                            tint = if (ext.isDark) LimeAccent else PinePrimary,
+                        Text(
+                            text = "Keamanan Akun",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Mode Gelap",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (state.prefs.darkMode) "Tema gelap aktif" else "Tema terang aktif",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.textMuted,
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = ext.accent, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Password Akun",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Perbarui password masuk Anda",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = ext.textMuted,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    currentPassDraft = ""
+                                    newPassDraft = ""
+                                    confirmPassDraft = ""
+                                    changePassError = null
+                                    showChangePasswordDialog = true
+                                },
+                            ) {
+                                Text("Ubah", color = ext.accent, fontWeight = FontWeight.Bold)
+                            }
                         }
-                        Switch(
-                            checked = state.prefs.darkMode,
-                            onCheckedChange = onToggleDarkMode,
-                            colors = sakukuSwitchColors(),
-                        )
+                        HorizontalDivider(color = ext.border.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = ext.accent, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Kode Pemulihan",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    StatusBadge(
+                                        label = if (hasRecoveryCode) "Aktif" else "Belum Ada",
+                                        bgColor = if (hasRecoveryCode) ext.incomeBg else ext.amberBg,
+                                        textColor = if (hasRecoveryCode) ext.income else ext.amber,
+                                    )
+                                }
+                                Text(
+                                    text = "Untuk reset saat lupa password",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = ext.textMuted,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    onGenerateRecoveryCode(
+                                        { code ->
+                                            hasRecoveryCode = true
+                                            generatedRecoveryCode = code
+                                        },
+                                        { /* event toast already emitted */ },
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    text = if (hasRecoveryCode) "Buat Baru" else "Buat",
+                                    color = ext.accent,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Pembaca Notifikasi Transaksi Card
+        // Notification Reader Card
         item {
-            SakuKuCard(cornerRadius = 18.dp) {
+            SakuKuCard(
+                cornerRadius = 18.dp,
+                modifier = Modifier.staggeredEntrance(4),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
@@ -434,79 +685,66 @@ fun AkunScreen(
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
                                 contentDescription = null,
-                                tint = if (ext.isDark) LimeAccent else PinePrimary,
+                                tint = ext.accent,
+                                modifier = Modifier.size(20.dp),
                             )
                             Text(
                                 text = "Pembaca Notifikasi",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                         StatusBadge(
-                            label = if (hasNotifPermission) "Izin Aktif" else "Belum Diizinkan",
+                            label = if (hasNotifPermission) "Aktif" else "Belum Diizinkan",
                             bgColor = if (hasNotifPermission) ext.incomeBg else ext.amberBg,
                             textColor = if (hasNotifPermission) ext.income else ext.amber,
                         )
                     }
 
                     Text(
-                        text = "Deteksi otomatis notifikasi transaksi dari m-banking dan e-money (BCA, Mandiri, BRI, BNI, GoPay, OVO, ShopeePay, DANA, SeaBank, Jago). OTP dan promo diabaikan.",
+                        text = "Catat otomatis dari notifikasi m-banking dan e-money. OTP dan promo selalu diabaikan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.textMuted,
                     )
 
                     if (!hasNotifPermission) {
+                        val permInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = {
                                 val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                                 context.startActivity(intent)
                             },
+                            interactionSource = permInteraction,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 46.dp),
+                                .heightIn(min = 44.dp)
+                                .pressScale(permInteraction),
                             shape = RoundedCornerShape(9999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (ext.isDark) Color(0xFF1E2D26) else Color(0xFFEAF2EE),
-                                contentColor = if (ext.isDark) LimeAccent else PinePrimary,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                         ) {
-                            Text(
-                                "Buka Izin Akses Notifikasi",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                            Text("Buka Izin Akses Notifikasi", style = MaterialTheme.typography.labelLarge)
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Aktifkan Deteksi Otomatis", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Catat transaksi saat notifikasi pembayaran masuk.", style = MaterialTheme.typography.bodySmall, color = ext.textMuted)
-                        }
-                        Switch(
-                            checked = state.prefs.notifReaderEnabled,
-                            onCheckedChange = onToggleNotifReader,
-                            colors = sakukuSwitchColors(),
-                        )
-                    }
+                    SettingsSwitchRow(
+                        icon = null,
+                        title = "Aktifkan Deteksi Otomatis",
+                        subtitle = "Baca transaksi yang masuk ke notifikasi.",
+                        checked = state.prefs.notifReaderEnabled,
+                        onCheckedChange = onToggleNotifReader,
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Simpan Langsung ke Riwayat", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Matikan jika hanya ingin notifikasi pengingat.", style = MaterialTheme.typography.bodySmall, color = ext.textMuted)
-                        }
-                        Switch(
-                            checked = state.prefs.notifAutoSave,
-                            onCheckedChange = onToggleNotifAutoSave,
-                            enabled = state.prefs.notifReaderEnabled,
-                            colors = sakukuSwitchColors(),
-                        )
-                    }
+                    SettingsSwitchRow(
+                        icon = null,
+                        title = "Simpan Langsung ke Riwayat",
+                        subtitle = "Matikan jika hanya ingin pengingat.",
+                        checked = state.prefs.notifAutoSave,
+                        enabled = state.prefs.notifReaderEnabled,
+                        onCheckedChange = onToggleNotifAutoSave,
+                    )
 
                     HorizontalDivider(color = ext.border.copy(alpha = 0.45f))
 
@@ -515,19 +753,19 @@ fun AkunScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { showAppWhitelist = !showAppWhitelist }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Daftar Aplikasi Dipantau (${state.prefs.allowedNotifApps.size}/${NotificationParser.appLabels.size})",
+                            text = "Aplikasi Dipantau (${state.prefs.allowedNotifApps.size}/${NotificationParser.appLabels.size})",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (showAppWhitelist) "Tutup" else "Atur",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (ext.isDark) LimeAccent else PinePrimary,
+                            color = ext.accent,
                         )
                     }
 
@@ -538,7 +776,7 @@ fun AkunScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 42.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { onToggleAllowedApp(pkg, !checked) }
                                         .padding(horizontal = 4.dp),
@@ -548,8 +786,8 @@ fun AkunScreen(
                                         checked = checked,
                                         onCheckedChange = { onToggleAllowedApp(pkg, it) },
                                         colors = CheckboxDefaults.colors(
-                                            checkedColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                            checkmarkColor = if (ext.isDark) PineDeep else Color.White,
+                                            checkedColor = PinePrimary,
+                                            checkmarkColor = Color.White,
                                         ),
                                     )
                                     Text(
@@ -565,12 +803,11 @@ fun AkunScreen(
             }
         }
 
-        // Subtle developer attribution footer only (no member list)
         item {
             Text(
                 text = "Dikembangkan oleh txtTitle",
                 style = MaterialTheme.typography.labelSmall,
-                color = ext.textMuted.copy(alpha = 0.6f),
+                color = ext.textMuted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -578,23 +815,272 @@ fun AkunScreen(
             )
         }
     }
+
+    LiquidAlert(
+        visible = showLogoutDialog,
+        title = "Keluar dari akun?",
+        message = if (state.prefs.username.isNotBlank()) {
+            "Akun @${state.prefs.username} akan keluar dari perangkat ini. Data yang sudah tersinkronisasi tetap aman."
+        } else {
+            "Anda akan keluar dari akun di perangkat ini. Anda bisa masuk kembali kapan saja."
+        },
+        confirm = "Ya, Keluar",
+        cancel = "Batal",
+        destructive = true,
+        onConfirm = {
+            showLogoutDialog = false
+            onSignOut()
+        },
+        onDismiss = { showLogoutDialog = false },
+    )
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = "Ubah Nama Tampilan",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                ModernTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it.take(40) },
+                    placeholder = "Nama Anda",
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text("Batal", color = ext.textMuted)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (nameDraft.trim().isNotEmpty()) {
+                            onSaveDisplayName(nameDraft.trim())
+                            showEditNameDialog = false
+                        }
+                    },
+                    shape = RoundedCornerShape(9999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Text("Simpan")
+                }
+            },
+        )
+    }
+
+    if (showChangePasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangePasswordDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = "Ubah Password",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ModernTextField(
+                        value = currentPassDraft,
+                        onValueChange = {
+                            currentPassDraft = it.take(72)
+                            changePassError = null
+                        },
+                        placeholder = "Password saat ini",
+                        keyboardType = KeyboardType.Password,
+                        isPassword = true,
+                        compact = true,
+                    )
+                    ModernTextField(
+                        value = newPassDraft,
+                        onValueChange = {
+                            newPassDraft = it.take(72)
+                            changePassError = null
+                        },
+                        placeholder = "Password baru (6-72 karakter)",
+                        keyboardType = KeyboardType.Password,
+                        isPassword = true,
+                        compact = true,
+                    )
+                    ModernTextField(
+                        value = confirmPassDraft,
+                        onValueChange = {
+                            confirmPassDraft = it.take(72)
+                            changePassError = null
+                        },
+                        placeholder = "Konfirmasi password baru",
+                        keyboardType = KeyboardType.Password,
+                        isPassword = true,
+                        compact = true,
+                    )
+                    if (changePassError != null) {
+                        Text(
+                            text = changePassError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.expense,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChangePasswordDialog = false }) {
+                    Text("Batal", color = ext.textMuted)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !state.isSyncing,
+                    onClick = {
+                        val err = SecurityUtils.validateNewPassword(newPassDraft, confirmPassDraft)
+                        when {
+                            currentPassDraft.isEmpty() -> changePassError = "Password saat ini wajib diisi."
+                            err != null -> changePassError = err
+                            currentPassDraft == newPassDraft -> changePassError = "Password baru harus berbeda dari password saat ini."
+                            else -> onChangePassword(
+                                currentPassDraft,
+                                newPassDraft,
+                                { showChangePasswordDialog = false },
+                                { msg -> changePassError = msg },
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(9999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Text("Simpan", fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+
+    generatedRecoveryCode?.let { code ->
+        AlertDialog(
+            onDismissRequest = { generatedRecoveryCode = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = "Kode Pemulihan Baru",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Kode ini hanya tampil sekali. Kode lama otomatis tidak berlaku lagi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textMuted,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ext.inputBg,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("Kode Pemulihan SakuKu", code))
+                            Toast.makeText(context, "Kode pemulihan disalin.", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(9999.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Salin Kode", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { generatedRecoveryCode = null },
+                    shape = RoundedCornerShape(9999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Text("Tutup", fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun sakukuSwitchColors() = SwitchDefaults.colors(
-    checkedThumbColor = PineDeep,
-    checkedTrackColor = LimeAccent,
-    checkedBorderColor = LimeAccent,
-    uncheckedThumbColor = LocalSakuKuColors.current.borderControl,
-    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-    uncheckedBorderColor = LocalSakuKuColors.current.borderControl,
-    disabledCheckedThumbColor = PineDeep.copy(alpha = 0.55f),
-    disabledCheckedTrackColor = LimeAccent.copy(alpha = 0.4f),
-    disabledCheckedBorderColor = LimeAccent.copy(alpha = 0.4f),
-    disabledUncheckedThumbColor = LocalSakuKuColors.current.textMuted.copy(alpha = 0.45f),
-    disabledUncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-    disabledUncheckedBorderColor = LocalSakuKuColors.current.border,
-)
+private fun SettingsSwitchRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val ext = LocalSakuKuColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = ext.accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                color = ext.textMuted,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        GlassSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            label = title,
+            enabled = enabled,
+        )
+    }
+}
 
 private fun isNotificationListenerEnabled(context: Context): Boolean {
     val cn = ComponentName(context, PaymentNotificationListenerService::class.java)

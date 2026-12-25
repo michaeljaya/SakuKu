@@ -1,8 +1,9 @@
 package com.txttitle.sakuku.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,7 +30,6 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,11 +50,11 @@ import com.txttitle.sakuku.data.local.TransactionEntity
 import com.txttitle.sakuku.ui.components.EmptyStateCard
 import com.txttitle.sakuku.ui.components.FormatUtils
 import com.txttitle.sakuku.ui.components.SakuKuCard
+import com.txttitle.sakuku.ui.components.pressScale
 import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
-import com.txttitle.sakuku.ui.theme.SakuKuRadius
 
 @Composable
 fun EditTransaksiScreen(
@@ -115,7 +114,7 @@ fun EditTransaksiScreen(
 
         var tipe by remember(existing.id) { mutableStateOf(existing.tipe) }
         var judul by remember(existing.id) { mutableStateOf(existing.judul) }
-        var nominalText by remember(existing.id) { mutableStateOf(FormatUtils.formatDigits(existing.nominal)) }
+        var nominalText by remember(existing.id) { mutableStateOf(existing.nominal.toString()) }
         var kategori by remember(existing.id) { mutableStateOf(existing.kategori) }
         var kantong by remember(existing.id) { mutableStateOf(existing.kantong) }
         var catatan by remember(existing.id) { mutableStateOf(existing.catatan ?: "") }
@@ -123,19 +122,20 @@ fun EditTransaksiScreen(
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
         val kategoriOptions = if (tipe == "PENGELUARAN") KATEGORI_PENGELUARAN else KATEGORI_PEMASUKAN
+        val saveInteraction = remember { MutableInteractionSource() }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 44.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                SakuKuCard(cornerRadius = 18.dp) {
+                SakuKuCard(cornerRadius = 20.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TransactionTypeSegmentedToggle(
                             selectedType = tipe,
@@ -145,12 +145,14 @@ fun EditTransaksiScreen(
                                 if (kategori !in list) kategori = list.first()
                                 if (newType == "PEMASUKAN") isPrioritas = false
                             },
+                            height = 42.dp,
                         )
 
                         LabeledFormField(
                             label = "Judul Catatan",
                             value = judul,
                             placeholder = "Judul transaksi",
+                            compact = true,
                             onValueChange = {
                                 judul = it.take(120)
                                 errorMsg = null
@@ -162,64 +164,76 @@ fun EditTransaksiScreen(
                             value = nominalText,
                             placeholder = "0",
                             prefix = "Rp ",
+                            compact = true,
+                            isCurrency = true,
                             keyboardType = KeyboardType.Number,
-                            onValueChange = {
-                                nominalText = FormatUtils.formatInputDigits(it)
+                            onValueChange = { raw ->
+                                nominalText = FormatUtils.cleanInputDigits(raw)
                                 errorMsg = null
                             },
                         )
 
-                        LabeledDropdownField(
-                            label = "Kategori",
-                            selected = if (kategori in kategoriOptions) kategori else kategoriOptions.first(),
-                            options = kategoriOptions,
-                            onSelect = { kategori = it },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LabeledDropdownField(
+                                label = "Kategori",
+                                selected = if (kategori in kategoriOptions) kategori else kategoriOptions.first(),
+                                options = kategoriOptions,
+                                compact = true,
+                                onSelect = { kategori = it },
+                                modifier = Modifier.weight(1f),
+                            )
 
-                        LabeledDropdownField(
-                            label = "Sumber Kantong / Rekening",
-                            selected = if (kantong in KANTONG_LIST) kantong else KANTONG_LIST.first(),
-                            options = KANTONG_LIST,
-                            onSelect = { kantong = it },
-                        )
+                            LabeledDropdownField(
+                                label = "Kantong",
+                                selected = if (kantong in KANTONG_LIST) kantong else KANTONG_LIST.first(),
+                                options = KANTONG_LIST,
+                                compact = true,
+                                onSelect = { kantong = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
 
                         LabeledFormField(
-                            label = "Catatan Tambahan",
+                            label = "Catatan (Opsional)",
                             value = catatan,
-                            placeholder = "Keterangan tambahan (opsional)",
-                            singleLine = false,
+                            placeholder = "Keterangan singkat",
+                            compact = true,
+                            singleLine = true,
                             onValueChange = { catatan = it.take(240) },
                         )
 
-                        if (tipe == "PENGELUARAN") {
+                        AnimatedVisibility(visible = tipe == "PENGELUARAN") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable { isPrioritas = !isPrioritas }
-                                    .padding(vertical = 4.dp),
+                                    .padding(end = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(
                                     checked = isPrioritas,
                                     onCheckedChange = { isPrioritas = it },
                                     colors = CheckboxDefaults.colors(
-                                        checkedColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                        checkmarkColor = if (ext.isDark) PineDeep else Color.White,
+                                        checkedColor = ext.accent,
+                                        checkmarkColor = ext.onAccent,
                                     ),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Pengeluaran prioritas",
+                                    text = "Tandai pengeluaran prioritas",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
 
-                        if (errorMsg != null) {
+                        AnimatedVisibility(visible = errorMsg != null) {
                             Text(
-                                text = errorMsg!!,
+                                text = errorMsg.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.expense,
                             )
@@ -244,29 +258,20 @@ fun EditTransaksiScreen(
                                     )
                                 }
                             },
+                            interactionSource = saveInteraction,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp),
-                            shape = RoundedCornerShape(SakuKuRadius.Lg),
+                                .heightIn(min = 48.dp)
+                                .pressScale(saveInteraction),
+                            shape = RoundedCornerShape(9999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                contentColor = if (ext.isDark) PineDeep else Color.White,
+                                containerColor = ext.accent,
+                                contentColor = ext.onAccent,
                             ),
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Simpan Perubahan", style = MaterialTheme.typography.labelLarge)
-                        }
-
-                        OutlinedButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(SakuKuRadius.Lg),
-                            border = BorderStroke(1.dp, ext.borderControl),
-                        ) {
-                            Text("Batal", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }

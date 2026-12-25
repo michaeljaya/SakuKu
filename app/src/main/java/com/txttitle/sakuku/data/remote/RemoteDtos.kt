@@ -7,11 +7,30 @@ import kotlinx.serialization.Serializable
 data class RemoteProfileDto(
     val id: String,
     @SerialName("display_name") val displayName: String = "",
+    val username: String? = null,
+    @SerialName("avatar_path") val avatarPath: String? = null,
     @SerialName("default_kantong") val defaultKantong: String = "Tunai",
     @SerialName("batas_pengeluaran") val batasPengeluaran: Long = 0L,
     @SerialName("dark_mode") val darkMode: Boolean = false,
     @SerialName("hide_balance") val hideBalance: Boolean = false,
     @SerialName("notif_reader_enabled") val notifReaderEnabled: Boolean = false,
+)
+
+@Serializable
+data class AuthUsernameRequest(
+    val action: String, // "signup"
+    val username: String,
+    val password: String,
+    @SerialName("display_name") val displayName: String = "",
+)
+
+@Serializable
+data class AuthUsernameResponse(
+    val ok: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+    val email: String? = null,
+    @SerialName("recovery_stored") val recoveryStored: Boolean = false,
 )
 
 @Serializable

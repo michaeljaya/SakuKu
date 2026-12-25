@@ -1,6 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SakuKu V2</string>
-    <string name="widget_name">SakuKu Cepat</string>
-    <string name="widget_description">Lihat saldo, progres batas pengeluaran, dan catat cepat lewat manual, scan struk, atau suara.</string>
+    <string name="app_name">SakuKu</string>
+    <string name="widget_name">SakuKu (2 Baris)</string>
+    <string name="widget_mini_name">SakuKu Mini (1 Baris)</string>
+    <string name="widget_glass_name">SakuKu Kaca (2 Baris)</string>
+    <string name="widget_glass_mini_name">SakuKu Kaca Mini (1 Baris)</string>
+    <string name="widget_description">Kartu lengkap 4x2 untuk saldo, status anggaran, privasi, dan catat cepat.</string>
+    <string name="widget_mini_description">Strip ringkas 4x1 dalam satu baris dengan saldo, tombol privasi, dan aksi cepat.</string>
+    <string name="widget_glass_description">Kartu transparan kaca 4x2 dengan kontrol privasi saldo dan pintasan cepat.</string>
+    <string name="widget_glass_mini_description">Strip transparan kaca 4x1 satu baris dengan saldo, privasi, dan pintasan cepat.</string>
     <string name="notif_listener_label">SakuKu Pembaca Transaksi</string>
 </resources>

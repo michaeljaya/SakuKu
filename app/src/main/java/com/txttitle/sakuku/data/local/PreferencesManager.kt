@@ -17,6 +17,9 @@ private val Context.sakuKuDataStore: DataStore<Preferences> by preferencesDataSt
 
 data class UserPrefs(
     val displayName: String = "",
+    val username: String = "",
+    val avatarLocalPath: String? = null,
+    val avatarRemotePath: String? = null,
     val defaultKantong: String = "Tunai",
     val batasPengeluaran: Long = 0L,
     val darkMode: Boolean = false,
@@ -41,24 +44,45 @@ val DEFAULT_PAYMENT_PACKAGES: Set<String> = setOf(
     "com.shopee.id",
     "com.shopeepay.id",
     "id.dana",
-    "id.co.bankbkemobile.digitalbank", // SeaBank
+    "id.co.bankbkemobile.digitalbank",
     "com.jago.digitalBanking",
 )
 
-val KANTONG_LIST = listOf("Tunai", "Bank BCA", "GoPay", "OVO", "ShopeePay")
+val KANTONG_LIST = listOf("Tunai", "Bank BCA", "Mandiri", "BRI", "BNI", "GoPay", "OVO", "ShopeePay", "DANA", "SeaBank", "Jago")
+
 val KATEGORI_PENGELUARAN = listOf(
     "Makan & Minum",
     "Transportasi",
-    "Tagihan",
     "Belanja",
+    "Tagihan",
     "Kesehatan",
+    "Pendidikan",
+    "Hiburan",
+    "Donasi & Sosial",
+    "Cicilan & Utang",
+    "Perawatan",
+    "Rumah Tangga",
+    "Transfer",
     "Lainnya",
 )
-val KATEGORI_PEMASUKAN = listOf("Gaji", "Bonus", "Lainnya")
+
+val KATEGORI_PEMASUKAN = listOf(
+    "Gaji",
+    "Bonus",
+    "Bisnis & Usaha",
+    "Freelance",
+    "Investasi",
+    "Hadiah & Transfer",
+    "Refund & Cashback",
+    "Lainnya",
+)
 
 class PreferencesManager(private val context: Context) {
     private object Keys {
         val DISPLAY_NAME = stringPreferencesKey("user_display_name")
+        val USERNAME = stringPreferencesKey("user_username")
+        val AVATAR_LOCAL_PATH = stringPreferencesKey("avatar_local_path")
+        val AVATAR_REMOTE_PATH = stringPreferencesKey("avatar_remote_path")
         val DEFAULT_KANTONG = stringPreferencesKey("default_kantong")
         val BATAS_PENGELUARAN = longPreferencesKey("batas_pengeluaran")
         val DARK_MODE = booleanPreferencesKey("dark_mode")
@@ -73,6 +97,9 @@ class PreferencesManager(private val context: Context) {
     val prefsFlow: Flow<UserPrefs> = context.sakuKuDataStore.data.map { p ->
         UserPrefs(
             displayName = p[Keys.DISPLAY_NAME] ?: "",
+            username = p[Keys.USERNAME] ?: "",
+            avatarLocalPath = p[Keys.AVATAR_LOCAL_PATH]?.takeIf { it.isNotBlank() },
+            avatarRemotePath = p[Keys.AVATAR_REMOTE_PATH]?.takeIf { it.isNotBlank() },
             defaultKantong = p[Keys.DEFAULT_KANTONG] ?: "Tunai",
             batasPengeluaran = p[Keys.BATAS_PENGELUARAN] ?: 0L,
             darkMode = p[Keys.DARK_MODE] ?: false,
@@ -89,6 +116,17 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun updateDisplayName(name: String) {
         context.sakuKuDataStore.edit { it[Keys.DISPLAY_NAME] = name.trim() }
+    }
+
+    suspend fun updateUsername(username: String) {
+        context.sakuKuDataStore.edit { it[Keys.USERNAME] = username.trim().lowercase() }
+    }
+
+    suspend fun updateAvatar(localPath: String?, remotePath: String?) {
+        context.sakuKuDataStore.edit {
+            if (localPath != null) it[Keys.AVATAR_LOCAL_PATH] = localPath else it.remove(Keys.AVATAR_LOCAL_PATH)
+            if (remotePath != null) it[Keys.AVATAR_REMOTE_PATH] = remotePath else it.remove(Keys.AVATAR_REMOTE_PATH)
+        }
     }
 
     suspend fun updatePreferences(defaultKantong: String, batasPengeluaran: Long) {
@@ -126,8 +164,21 @@ class PreferencesManager(private val context: Context) {
         context.sakuKuDataStore.edit { it[Keys.GUEST_MODE] = guest }
     }
 
+    suspend fun clearAccountSession() {
+        context.sakuKuDataStore.edit {
+            it.remove(Keys.DISPLAY_NAME)
+            it.remove(Keys.USERNAME)
+            it.remove(Keys.AVATAR_LOCAL_PATH)
+            it.remove(Keys.AVATAR_REMOTE_PATH)
+            it.remove(Keys.LAST_SYNC_MS)
+            it[Keys.GUEST_MODE] = false
+        }
+    }
+
     suspend fun applyRemoteProfile(
         displayName: String,
+        username: String,
+        avatarPath: String?,
         defaultKantong: String,
         batasPengeluaran: Long,
         darkMode: Boolean,
@@ -135,7 +186,19 @@ class PreferencesManager(private val context: Context) {
         notifReaderEnabled: Boolean,
     ) {
         context.sakuKuDataStore.edit {
+            val prevRemoteAvatar = it[Keys.AVATAR_REMOTE_PATH]
             if (displayName.isNotBlank()) it[Keys.DISPLAY_NAME] = displayName
+            if (username.isNotBlank()) it[Keys.USERNAME] = username
+            if (!avatarPath.isNullOrBlank()) {
+                it[Keys.AVATAR_REMOTE_PATH] = avatarPath
+                // Drop stale local avatar cache when switching to a different remote avatar.
+                if (prevRemoteAvatar != null && prevRemoteAvatar != avatarPath) {
+                    it.remove(Keys.AVATAR_LOCAL_PATH)
+                }
+            } else {
+                it.remove(Keys.AVATAR_REMOTE_PATH)
+                it.remove(Keys.AVATAR_LOCAL_PATH)
+            }
             it[Keys.DEFAULT_KANTONG] = defaultKantong
             it[Keys.BATAS_PENGELUARAN] = batasPengeluaran
             it[Keys.DARK_MODE] = darkMode

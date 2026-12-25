@@ -23,11 +23,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,25 +45,26 @@ import kotlinx.coroutines.delay
 fun SplashScreen(onFinished: () -> Unit) {
     val ext = LocalSakuKuColors.current
     var visible by remember { mutableStateOf(false) }
+    val currentOnFinished by rememberUpdatedState(onFinished)
 
     val logoScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.78f,
+        targetValue = if (visible) 1f else 0.90f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
         label = "splashLogoScale",
     )
     val contentAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 360),
+        animationSpec = tween(durationMillis = 220),
         label = "splashAlpha",
     )
 
     LaunchedEffect(Unit) {
         visible = true
-        delay(700)
-        onFinished()
+        delay(320)
+        currentOnFinished()
     }
 
     Box(
@@ -112,7 +115,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
                 ),
-                color = if (ext.isDark) MaterialTheme.colorScheme.primary else PinePrimary,
+                color = if (ext.isDark) Color.White else PinePrimary,
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -125,7 +128,7 @@ fun SplashScreen(onFinished: () -> Unit) {
         Text(
             text = "Dikembangkan oleh txtTitle",
             style = MaterialTheme.typography.labelSmall,
-            color = ext.textMuted.copy(alpha = 0.65f),
+            color = ext.textMuted,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

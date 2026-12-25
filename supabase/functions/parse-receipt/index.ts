@@ -1,9 +1,23 @@
 // Mirrored local reference for deployed Supabase Edge Function: parse-receipt
-// Note: Live version deployed on project sakuku-v2 (cxhtoeqspwjenuhcwwmy), verify_jwt: true.
+// Deploy with verify_jwt: true on project sakuku-v2 (cxhtoeqspwjenuhcwwmy).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
 const MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+
+const MAX_IMAGE_BASE64_LEN = 5_000_000;
+const MAX_OCR_TEXT_LEN = 20_000;
+
+const BASE_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
 
 interface ParsedReceiptItem {
   nama: string;
@@ -22,6 +36,10 @@ interface ParsedReceipt {
   catatan: string;
   is_prioritas: boolean;
   items: ParsedReceiptItem[];
+}
+
+function jsonRes(body: Record<string, unknown>, status = 200): Response {
+  return Response.json(body, { status, headers: BASE_HEADERS });
 }
 
 function parseIndoAmount(raw: string): number {
@@ -65,24 +83,51 @@ function localFallback(ocrText: string, defaultKantong: string): ParsedReceipt {
     kategori: "Belanja",
     kantong: defaultKantong || "Tunai",
     tanggal_iso: null,
-    catatan: "Hasil pembacaan OCR (mode fallback)",
+    catatan: "Hasil scan struk",
     is_prioritas: false,
     items: [],
   };
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: BASE_HEADERS });
+  }
+  if (req.method !== "POST") {
+    return jsonRes({ error: "Metode tidak diizinkan." }, 405);
+  }
+
+  // Defense-in-depth JWT check alongside gateway verify_jwt: true
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader.toLowerCase().startsWith("bearer ")) {
+    return jsonRes({ error: "Autentikasi diperlukan." }, 401);
+  }
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { data: userData, error: authErr } = await userClient.auth.getUser();
+    if (authErr || !userData?.user?.id) {
+      return jsonRes({ error: "Sesi tidak valid." }, 401);
+    }
+  }
+
   try {
     const body = await req.json();
-    const imageBase64: string = body.image_base64 ?? "";
-    const mimeType: string = body.mime_type ?? "image/jpeg";
-    const ocrText: string = body.ocr_text ?? "";
-    const defaultKantong: string = body.default_kantong ?? "Tunai";
+    const imageBase64 = String(body.image_base64 ?? "");
+    const mimeType = String(body.mime_type ?? "image/jpeg").slice(0, 40);
+    const ocrText = String(body.ocr_text ?? "");
+    const defaultKantong = String(body.default_kantong ?? "Tunai").slice(0, 40);
+
+    if (imageBase64.length > MAX_IMAGE_BASE64_LEN || ocrText.length > MAX_OCR_TEXT_LEN) {
+      return jsonRes({ error: "Ukuran data struk terlalu besar." }, 413);
+    }
 
     if (!GEMINI_API_KEY) {
-      return Response.json({
-        mode: "fallback",
-        warning: "GEMINI_API_KEY belum diatur di Supabase Secrets. Menggunakan parser lokal.",
+      return jsonRes({
+        mode: "local",
+        warning: null,
         receipt: localFallback(ocrText, defaultKantong),
       });
     }
@@ -143,9 +188,9 @@ Deno.serve(async (req) => {
     });
 
     if (!res.ok) {
-      return Response.json({
-        mode: "fallback",
-        warning: `Gemini API mengembalikan HTTP ${res.status}. Menggunakan parser lokal.`,
+      return jsonRes({
+        mode: "local",
+        warning: null,
         receipt: localFallback(ocrText, defaultKantong),
       });
     }
@@ -153,11 +198,11 @@ Deno.serve(async (req) => {
     const payload = await res.json();
     const rawText = payload?.outputs?.[0]?.content?.[0]?.text ?? payload?.output_text ?? "{}";
     const parsed = JSON.parse(rawText) as ParsedReceipt;
-    return Response.json({ mode: "gemini", warning: null, receipt: parsed });
-  } catch (err) {
-    return Response.json(
-      { mode: "fallback", warning: String(err), receipt: localFallback("", "Tunai") },
-      { status: 200 },
+    return jsonRes({ mode: "gemini", warning: null, receipt: parsed });
+  } catch {
+    return jsonRes(
+      { mode: "local", warning: null, receipt: localFallback("", "Tunai") },
+      200,
     );
   }
 });

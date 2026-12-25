@@ -7,11 +7,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 object WidgetUpdater {
+    suspend fun refreshNow(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching { SakuKuWidget().updateAll(appCtx) }
+        runCatching { SakuKuMiniWidget().updateAll(appCtx) }
+        runCatching { SakuKuGlassWidget().updateAll(appCtx) }
+        runCatching { SakuKuGlassMiniWidget().updateAll(appCtx) }
+    }
+
     fun refresh(context: Context) {
+        val appCtx = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching {
-                SakuKuWidget().updateAll(context.applicationContext)
-            }
+            refreshNow(appCtx)
         }
     }
 }

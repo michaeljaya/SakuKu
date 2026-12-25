@@ -7,17 +7,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.txttitle.sakuku.MainActivity
 import com.txttitle.sakuku.R
-import java.text.NumberFormat
-import java.util.Locale
+import com.txttitle.sakuku.ui.components.FormatUtils
 
 object NotificationHelper {
     const val CHANNEL_AUTO_RECORD = "sakuku_auto_record"
+    private const val ACCENT_PINE = 0xFF0E4D3B.toInt()
 
     fun ensureChannels(context: Context) {
         val channel = NotificationChannel(
@@ -30,6 +31,9 @@ object NotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(channel)
     }
+
+    private fun appLargeIcon(context: Context) =
+        runCatching { BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher) }.getOrNull()
 
     fun showAutoRecorded(
         context: Context,
@@ -45,10 +49,7 @@ object NotificationHelper {
             return
         }
 
-        val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")).apply {
-            maximumFractionDigits = 0
-        }
-        val sign = if (tipe == "PEMASUKAN") "+Rp" else "-Rp"
+        val amount = FormatUtils.formatSignedRp(nominal, tipe)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("OPEN_TX_ID", txId)
@@ -61,8 +62,10 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_AUTO_RECORD)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Tercatat otomatis: $sign ${nf.format(nominal)}")
+            .setSmallIcon(R.drawable.ic_notif_sakuku)
+            .setLargeIcon(appLargeIcon(context))
+            .setColor(ACCENT_PINE)
+            .setContentTitle("Tercatat otomatis: $amount")
             .setContentText("$judul • $kantong")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pi)
@@ -88,10 +91,7 @@ object NotificationHelper {
             return
         }
 
-        val nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")).apply {
-            maximumFractionDigits = 0
-        }
-        val sign = if (tipe == "PEMASUKAN") "+Rp" else "-Rp"
+        val amount = FormatUtils.formatSignedRp(nominal, tipe)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("OPEN_ROUTE", "catat")
@@ -104,8 +104,10 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_AUTO_RECORD)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Transaksi terdeteksi: $sign ${nf.format(nominal)}")
+            .setSmallIcon(R.drawable.ic_notif_sakuku)
+            .setLargeIcon(appLargeIcon(context))
+            .setColor(ACCENT_PINE)
+            .setContentTitle("Transaksi terdeteksi: $amount")
             .setContentText("Ketuk untuk mencatat $judul ($kantong)")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pi)

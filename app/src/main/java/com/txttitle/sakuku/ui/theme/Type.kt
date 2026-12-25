@@ -34,15 +34,21 @@ val SakuKuTypography = Typography(
         fontSize = 24.sp,
         lineHeight = 32.sp,
     ),
+    titleLarge = TextStyle(
+        fontFamily = SakuKuFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+    ),
     headlineSmall = TextStyle(
         fontFamily = SakuKuFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = SakuKuFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
     ),
@@ -72,6 +78,12 @@ val SakuKuTypography = Typography(
         fontSize = 12.sp,
         lineHeight = 17.sp,
         fontFeatureSettings = TABULAR_NUMS,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = SakuKuFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = SakuKuFontFamily,

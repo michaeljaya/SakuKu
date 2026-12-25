@@ -170,7 +170,7 @@ abstract class SakuKuDatabase : RoomDatabase() {
                     context.applicationContext,
                     SakuKuDatabase::class.java,
                     "sakuku_v2.db",
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true).build().also { INSTANCE = it }
             }
         }
     }

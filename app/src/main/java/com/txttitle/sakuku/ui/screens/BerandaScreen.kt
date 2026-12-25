@@ -1,10 +1,12 @@
 package com.txttitle.sakuku.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
@@ -41,18 +45,28 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.txttitle.sakuku.R
+import java.io.File
 import com.txttitle.sakuku.ui.components.BudgetProgressBar
 import com.txttitle.sakuku.ui.components.EmptyStateCard
 import com.txttitle.sakuku.ui.components.ErrorBannerCard
@@ -65,7 +79,7 @@ import com.txttitle.sakuku.ui.components.SakuKuCard
 import com.txttitle.sakuku.ui.components.TransactionRowCard
 import com.txttitle.sakuku.ui.components.pressScale
 import com.txttitle.sakuku.ui.components.rememberAnimatedLong
-import com.txttitle.sakuku.ui.components.rememberQuickTypeText
+import com.txttitle.sakuku.ui.components.rememberTypewriterName
 import com.txttitle.sakuku.ui.components.staggeredEntrance
 import com.txttitle.sakuku.ui.navigation.MainUiState
 import com.txttitle.sakuku.ui.theme.AmberOnPine
@@ -76,15 +90,14 @@ import com.txttitle.sakuku.ui.theme.OnPineMuted
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 @Composable
 fun BerandaScreen(
     state: MainUiState,
-    hazeState: HazeState,
     bottomContentPadding: Dp = 136.dp,
+    loadAvatarSignedUrl: suspend (String) -> String? = { null },
     onToggleHideBalance: () -> Unit,
+    onToggleDarkMode: () -> Unit,
     onOpenPeriodPicker: () -> Unit,
     onSyncNow: () -> Unit,
     onNavigateRiwayat: () -> Unit,
@@ -94,6 +107,16 @@ fun BerandaScreen(
     onOpenDetail: (String) -> Unit,
 ) {
     val ext = LocalSakuKuColors.current
+    var avatarModel by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(state.prefs.avatarLocalPath, state.prefs.avatarRemotePath) {
+        val local = state.prefs.avatarLocalPath
+        val remote = state.prefs.avatarRemotePath
+        avatarModel = when {
+            !local.isNullOrBlank() && File(local).exists() -> File(local)
+            !remote.isNullOrBlank() -> loadAvatarSignedUrl(remote)
+            else -> null
+        }
+    }
     val hide = state.prefs.hideBalance
     val displayName = state.prefs.displayName.ifBlank { "Pengguna" }
     val batas = state.prefs.batasPengeluaran
@@ -107,7 +130,7 @@ fun BerandaScreen(
     val progressColor = when {
         persenDouble >= 100.0 -> ext.expense
         persenDouble > 80.0 -> ext.amber
-        else -> if (ext.isDark) LimeAccent else PinePrimary
+        else -> ext.accent
     }
     val ketAnggaran = when {
         pakaiBatasKhusus && state.totalKeluar <= 0L -> "Belum ada pengeluaran dari batas ${FormatUtils.formatRp(batas)}."
@@ -115,6 +138,7 @@ fun BerandaScreen(
         pakaiBatasKhusus && persenDouble > 80.0 -> "Mendekati batas pengeluaran ${FormatUtils.formatRp(batas)}."
         pakaiBatasKhusus -> "Pengeluaran aman di bawah batas ${FormatUtils.formatRp(batas)}."
         state.totalKeluar <= 0L -> "Belum ada pengeluaran tercatat."
+        state.totalMasuk <= 0L -> "Belum ada pemasukan tercatat pada periode ini."
         persenDouble > 80.0 -> "Pengeluaran sudah melebihi 80% pemasukan."
         else -> "Pengeluaran masih di bawah pemasukan."
     }
@@ -122,13 +146,17 @@ fun BerandaScreen(
     val animatedSaldo = rememberAnimatedLong(state.totalSaldo)
     val animatedMasuk = rememberAnimatedLong(state.totalMasuk)
     val animatedKeluar = rememberAnimatedLong(state.totalKeluar)
-    val greeting = rememberQuickTypeText("Halo, $displayName")
+    val typedName = rememberTypewriterName(displayName)
+    val cursorAlpha by animateFloatAsState(
+        targetValue = if (typedName.showCursor) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "greetingCursorAlpha",
+    )
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .hazeSource(hazeState)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -146,23 +174,54 @@ fun BerandaScreen(
                         .size(44.dp)
                         .shadow(4.dp, CircleShape, ambientColor = PineDeep.copy(alpha = 0.25f), spotColor = PineDeep.copy(alpha = 0.25f))
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(PinePrimary, PineDeep))),
+                        .background(Brush.verticalGradient(listOf(PinePrimary, PineDeep)))
+                        .border(
+                            width = 1.2.dp,
+                            color = ext.pillBorder,
+                            shape = CircleShape,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = FormatUtils.initials(displayName),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = LimeAccent,
+                    Image(
+                        painter = painterResource(id = R.drawable.sakuku_launcher_fg),
+                        contentDescription = "Avatar logo SakuKu",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.62f
+                                scaleY = 1.62f
+                            },
                     )
+                    if (avatarModel != null) {
+                        AsyncImage(
+                            model = avatarModel,
+                            contentDescription = "Foto profil $displayName",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Halo, ${typedName.text}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                        )
+                        if (cursorAlpha > 0.01f) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(17.dp)
+                                    .graphicsLayer { alpha = cursorAlpha }
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(ext.accent),
+                            )
+                        }
+                    }
                     Text(
                         text = when {
                             state.isSyncing -> "Menyinkronkan..."
@@ -174,7 +233,35 @@ fun BerandaScreen(
                         color = ext.textMuted,
                     )
                 }
-                IconButton(onClick = onSyncNow) {
+                val themeInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .pressScale(themeInteraction, pressedScale = 0.88f)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = themeInteraction,
+                            indication = null,
+                            onClick = onToggleDarkMode,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = ext.isDark,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                        label = "berandaThemeIcon",
+                    ) { dark ->
+                        Icon(
+                            imageVector = if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (dark) "Ubah ke mode terang" else "Ubah ke mode gelap",
+                            tint = ext.accent,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onSyncNow,
+                    modifier = Modifier.size(44.dp),
+                ) {
                     Icon(
                         imageVector = when {
                             state.isSyncing -> Icons.Rounded.Sync
@@ -185,7 +272,7 @@ fun BerandaScreen(
                         contentDescription = "Sinkronisasi data",
                         tint = when {
                             state.syncError != null -> ext.expense
-                            state.isLoggedIn -> if (ext.isDark) LimeAccent else PinePrimary
+                            state.isLoggedIn -> ext.accent
                             else -> ext.textMuted
                         },
                     )
@@ -214,11 +301,12 @@ fun BerandaScreen(
             }
         }
 
-        // Error banner when cloud sync fails (R-27)
+        // Compact inline sync status strip (R-27)
         if (state.syncError != null) {
             item {
                 ErrorBannerCard(
                     message = state.syncError,
+                    pendingCount = state.pendingSyncCount,
                     onRetry = onSyncNow,
                 )
             }
@@ -400,7 +488,7 @@ fun BerandaScreen(
                         Text(
                             text = if (hide) "Rp ••••••" else FormatUtils.formatRp(state.rataKeluar),
                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = TABULAR_NUMS),
-                            color = if (ext.isDark) AmberOnPine else MaterialTheme.colorScheme.onSurface,
+                            color = ext.metricAmber,
                             maxLines = 1,
                         )
                     }
@@ -426,11 +514,12 @@ fun BerandaScreen(
                 Text(
                     text = if (hide) "Mode Privasi" else "Lihat Semua",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (ext.isDark) LimeAccent else PinePrimary,
+                    color = ext.accent,
                     modifier = Modifier
+                        .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onNavigateRiwayat)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
         }
@@ -475,20 +564,17 @@ private fun QuickInputTile(
 ) {
     val ext = LocalSakuKuColors.current
     val shape = RoundedCornerShape(16.dp)
-    val bgBrush = when {
-        highlighted -> Brush.verticalGradient(listOf(Color(0xFFCCF878), LimeAccent))
-        ext.isDark -> Brush.verticalGradient(listOf(Color(0xFF17241E), Color(0xFF121C17)))
-        else -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF9FBFA)))
+    val bgBrush = if (highlighted) {
+        Brush.verticalGradient(listOf(Color(0xFFCCF878), LimeAccent))
+    } else {
+        Brush.verticalGradient(listOf(ext.cardTop, ext.cardBottom))
     }
-    val borderBrush = when {
-        highlighted -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.Transparent))
-        ext.isDark -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Transparent))
-        else -> Brush.verticalGradient(listOf(Color.White, Color.Black.copy(alpha = 0.04f)))
+    val borderBrush = if (highlighted) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.50f), Color.Transparent))
+    } else {
+        Brush.verticalGradient(listOf(ext.cardBorderTop, ext.cardBorderBottom))
     }
-    val fg = when {
-        highlighted -> PineDeep
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    val fg = if (highlighted) PineDeep else MaterialTheme.colorScheme.onSurface
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -497,16 +583,8 @@ private fun QuickInputTile(
             .shadow(
                 elevation = if (highlighted) 7.dp else 4.dp,
                 shape = shape,
-                ambientColor = when {
-                    highlighted -> LimeAccent.copy(alpha = 0.30f)
-                    ext.isDark -> Color.Black.copy(alpha = 0.45f)
-                    else -> PineDeep.copy(alpha = 0.08f)
-                },
-                spotColor = when {
-                    highlighted -> LimeAccent.copy(alpha = 0.32f)
-                    ext.isDark -> Color.Black.copy(alpha = 0.45f)
-                    else -> PineDeep.copy(alpha = 0.08f)
-                },
+                ambientColor = if (highlighted) PineDeep.copy(alpha = 0.30f) else ext.shadowColor,
+                spotColor = if (highlighted) PineDeep.copy(alpha = 0.35f) else ext.shadowColor,
             )
             .clip(shape)
             .background(bgBrush)

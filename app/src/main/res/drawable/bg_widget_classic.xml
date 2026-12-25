@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Crisp specular rim matching in-app PineHeroCard -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="22dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#3BFFFFFF"
+                android:centerColor="#14FFFFFF"
+                android:endColor="#0AFFFFFF" />
+        </shape>
+    </item>
+    <!-- Deep emerald Pine hero gradient identical to PineHeroCard -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="21dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FF0F4032"
+                android:endColor="#FF145441"
+                android:startColor="#FF0A261E" />
+        </shape>
+    </item>
+</layer-list>

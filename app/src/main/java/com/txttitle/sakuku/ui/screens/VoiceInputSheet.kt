@@ -9,6 +9,11 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -101,6 +107,7 @@ fun VoiceInputSheet(
     var isParsing by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var statusError by remember { mutableStateOf<String?>(null) }
+    var statusWarning by remember { mutableStateOf<String?>(null) }
     var parseMode by remember { mutableStateOf<String?>(null) }
     val parsedItems = remember { mutableStateListOf<ParsedVoiceTxDto>() }
 
@@ -112,17 +119,22 @@ fun VoiceInputSheet(
     fun analyzeTranscript(text: String) {
         if (text.trim().isEmpty()) {
             statusError = "Ucapkan atau ketik kalimat transaksi dulu."
+            statusWarning = null
             return
         }
         scope.launch {
             isParsing = true
             statusError = null
+            statusWarning = null
             val outcome = parseVoiceSmart(text.trim())
             parseMode = outcome.mode
             parsedItems.clear()
             parsedItems.addAll(outcome.transactions)
             if (parsedItems.isEmpty()) {
-                statusError = "Nominal tidak terdeteksi. Contoh: \"pengeluaran 50 ribu gopay\"."
+                statusError = outcome.warning
+                    ?: "Kalimat belum memuat nominal transaksi. Contoh: \"pengeluaran 50 ribu gopay\"."
+            } else if (!outcome.warning.isNullOrBlank()) {
+                statusWarning = outcome.warning
             }
             isParsing = false
         }
@@ -311,6 +323,7 @@ fun VoiceInputSheet(
                 onValueChange = {
                     transcript = it.take(240)
                     statusError = null
+                    statusWarning = null
                 },
                 placeholder = "Contoh: beli kopi 25 ribu pakai gopay dan parkir 5 ribu tunai",
                 singleLine = false,
@@ -334,84 +347,139 @@ fun VoiceInputSheet(
                 Text("Analisis Kalimat", color = MaterialTheme.colorScheme.onSurface)
             }
 
-            if (statusError != null) {
-                Text(
-                    text = statusError!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.expense,
-                )
+            AnimatedVisibility(
+                visible = statusError != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ext.expenseBg,
+                    border = BorderStroke(0.6.dp, ext.expense.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = ext.expense,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = statusError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.expense,
+                        )
+                    }
+                }
             }
 
-            if (parsedItems.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            AnimatedVisibility(
+                visible = statusWarning != null && statusError == null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ext.amberBg,
+                    border = BorderStroke(0.6.dp, ext.amber.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = ext.amber,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = statusWarning.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.amber,
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = parsedItems.isNotEmpty(),
+                enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Pratinjau (${parsedItems.size} transaksi)",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                }
 
-                parsedItems.forEachIndexed { idx, item ->
-                    val isIncome = item.tipe == "PEMASUKAN"
-                    SakuKuCard(cornerRadius = 14.dp) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.judul,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "${item.kategori} • ${item.kantong}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ext.textMuted,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = FormatUtils.formatSignedRp(item.nominal, item.tipe),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    color = if (isIncome) ext.income else ext.expense,
-                                    fontFeatureSettings = TABULAR_NUMS,
-                                ),
-                            )
-                            IconButton(
-                                onClick = { parsedItems.removeAt(idx) },
-                                modifier = Modifier.size(36.dp),
+                    parsedItems.forEachIndexed { idx, item ->
+                        val isIncome = item.tipe == "PEMASUKAN"
+                        SakuKuCard(cornerRadius = 14.dp) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Hapus item",
-                                    tint = ext.textMuted,
-                                    modifier = Modifier.size(18.dp),
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.judul,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${item.kategori} • ${item.kantong}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.textMuted,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = FormatUtils.formatSignedRp(item.nominal, item.tipe),
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = if (isIncome) ext.income else ext.expense,
+                                        fontFeatureSettings = TABULAR_NUMS,
+                                    ),
                                 )
+                                IconButton(
+                                    onClick = { parsedItems.removeAt(idx) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus item",
+                                        tint = ext.textMuted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                Button(
-                    onClick = { onSaveAll(parsedItems.toList()) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(SakuKuRadius.Lg),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                        contentColor = if (ext.isDark) PineDeep else Color.White,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Simpan Semua (${parsedItems.size})", style = MaterialTheme.typography.labelLarge)
+                    Button(
+                        onClick = { onSaveAll(parsedItems.toList()) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(SakuKuRadius.Lg),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.accent,
+                            contentColor = ext.onAccent,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Simpan Semua (${parsedItems.size})", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }

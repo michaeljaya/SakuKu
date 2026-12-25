@@ -2,12 +2,13 @@ package com.txttitle.sakuku.ui.components
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,31 +35,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
-import com.txttitle.sakuku.ui.theme.PineMid
 import com.txttitle.sakuku.ui.theme.PinePrimary
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
+import kotlin.math.roundToInt
 
 data class NavDockItem(
     val route: String,
@@ -68,246 +72,263 @@ data class NavDockItem(
     val isAccentCenter: Boolean = false,
 )
 
-// Glass dose cap: frosted blur strictly on floating functional chrome
-// (bottom capsule dock and period filter pill). Content cards remain solid with subtle 3D elevation.
+/**
+ * Curved-Notch Sliding Bottom Navigation Bar:
+ * Smooth liquid-wave scoop carved into the bar top edge that glides together with
+ * a raised floating circular active bubble across all 5 tabs at 60fps.
+ */
 @Composable
-fun GlassSlidingNavBar(
+fun CurvedNotchNavBar(
     items: List<NavDockItem>,
-    selectedIndex: Int,
-    hazeState: HazeState?,
+    currentRoute: String?,
     onSelect: (NavDockItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalSakuKuColors.current
-    val capsuleShape = RoundedCornerShape(9999.dp)
-    val useBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
-    val containerColor = when {
-        useBlur -> if (ext.isDark) Color(0xBA101814) else Color(0xCCFFFFFF)
-        ext.isDark -> Color(0xF6131C18)
-        else -> Color(0xFAFFFFFF)
-    }
-    val borderBrush = if (ext.isDark) {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.08f)),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.90f), PineDeep.copy(alpha = 0.04f), Color.White.copy(alpha = 0.65f)),
-        )
-    }
-    val indicatorColor = if (ext.isDark) {
-        Color.White.copy(alpha = 0.13f)
-    } else {
-        PinePrimary.copy(alpha = 0.09f)
-    }
-    val blurStyle = remember {
-        HazeBlurStyle {
-            blurRadius(22.dp)
-        }
-    }
+    val density = LocalDensity.current
 
-    val centerIndex = items.indexOfFirst { it.isAccentCenter }.takeIf { it >= 0 } ?: 2
-    val isCenterActive = selectedIndex == centerIndex
-    val indicatorAlpha by animateFloatAsState(
-        targetValue = if (isCenterActive) 0f else 1f,
-        animationSpec = tween(durationMillis = 160),
-        label = "navIndicatorAlpha",
+    val matchedIdx = items.indexOfFirst { it.route == currentRoute }
+    var lastValidIdx by remember { mutableIntStateOf(0) }
+    if (matchedIdx >= 0 && lastValidIdx != matchedIdx) lastValidIdx = matchedIdx
+
+    val animatedIndex by animateFloatAsState(
+        targetValue = lastValidIdx.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "curvedNavSlide",
     )
-    val lastOuterSlot = remember(selectedIndex) {
-        if (selectedIndex in items.indices && selectedIndex != centerIndex) selectedIndex else 0
-    }
-    val targetSlot = if (selectedIndex in items.indices && selectedIndex != centerIndex) selectedIndex else lastOuterSlot
 
-    // Outer box (76.dp tall) gives breathing space for the elevated 54.dp center '+' FAB without clipping
-    Box(
+    val barHeight = 64.dp
+    val totalHeight = 88.dp
+    val bubbleOuterSize = 54.dp
+    val bubbleInnerSize = 42.dp
+    val barTopDp = totalHeight - barHeight // 24.dp
+    val innerPadDp = 8.dp
+
+    val barFill = if (ext.isDark) Color(0xF2121614) else Color(0xFAFFFFFF)
+    val rimColor = if (ext.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+    val shadowColor = if (ext.isDark) Color.Black.copy(alpha = 0.55f) else PineDeep.copy(alpha = 0.11f)
+    val activeLabelColor = if (ext.isDark) LimeAccent else PinePrimary
+    val idleTint = if (ext.isDark) Color.White.copy(alpha = 0.56f) else Color(0xFF5D6B63)
+
+    val count = items.size.coerceAtLeast(1)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(76.dp),
-        contentAlignment = Alignment.BottomCenter,
+            .height(totalHeight),
     ) {
-        // Glass capsule bar
+        val totalWidthPx = with(density) { maxWidth.toPx() }
+        val innerPadPx = with(density) { innerPadDp.toPx() }
+        val usableWidthPx = (totalWidthPx - innerPadPx * 2f).coerceAtLeast(1f)
+        val slotWidthPx = usableWidthPx / count.toFloat()
+        val barTopPx = with(density) { barTopDp.toPx() }
+        val totalHeightPx = with(density) { totalHeight.toPx() }
+        val cornerPx = with(density) { 24.dp.toPx() }
+        val notchHalfPx = with(density) { 40.dp.toPx() }
+        val notchDepthPx = with(density) { 31.dp.toPx() }
+        val shoulderPx = with(density) { 14.dp.toPx() }
+        val bubbleOuterPx = with(density) { bubbleOuterSize.toPx() }
+
+        val activeCenterX = innerPadPx + slotWidthPx * (animatedIndex + 0.5f)
+        val clampedCenterX = activeCenterX.coerceIn(
+            notchHalfPx + cornerPx * 0.25f,
+            (totalWidthPx - notchHalfPx - cornerPx * 0.25f).coerceAtLeast(notchHalfPx),
+        )
+
+        // Custom vector bar with animated smooth cubic-Bezier notch cutout
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = activeCenterX
+            val leftNotch = (cx - notchHalfPx).coerceAtLeast(cornerPx * 0.2f)
+            val rightNotch = (cx + notchHalfPx).coerceAtMost(w - cornerPx * 0.2f)
+            val leftCornerR = cornerPx.coerceAtMost(leftNotch).coerceAtLeast(6f)
+            val rightCornerR = cornerPx.coerceAtMost(w - rightNotch).coerceAtLeast(6f)
+
+            val barPath = Path().apply {
+                // Start at top-left after corner arc
+                moveTo(0f, barTopPx + leftCornerR)
+                quadraticTo(0f, barTopPx, leftCornerR, barTopPx)
+
+                // Flat segment to left shoulder of wave notch
+                val leadInStart = (leftNotch - shoulderPx).coerceAtLeast(leftCornerR)
+                lineTo(leadInStart, barTopPx)
+
+                // Left downward concave wave curve cradling the floating circle
+                cubicTo(
+                    cx - notchHalfPx * 0.68f, barTopPx,
+                    cx - notchHalfPx * 0.64f, barTopPx + notchDepthPx,
+                    cx, barTopPx + notchDepthPx,
+                )
+
+                // Right upward wave curve back up to bar top edge
+                val leadOutEnd = (rightNotch + shoulderPx).coerceAtMost(w - rightCornerR)
+                cubicTo(
+                    cx + notchHalfPx * 0.64f, barTopPx + notchDepthPx,
+                    cx + notchHalfPx * 0.68f, barTopPx,
+                    leadOutEnd, barTopPx,
+                )
+
+                // Top-right corner
+                lineTo(w - rightCornerR, barTopPx)
+                quadraticTo(w, barTopPx, w, barTopPx + rightCornerR)
+
+                // Right edge + bottom-right corner
+                lineTo(w, h - cornerPx)
+                quadraticTo(w, h, w - cornerPx, h)
+
+                // Bottom edge + bottom-left corner
+                lineTo(cornerPx, h)
+                quadraticTo(0f, h, 0f, h - cornerPx)
+                close()
+            }
+
+            // Soft layered drop shadow beneath the curved wave bar
+            val shadowPath = Path().apply {
+                addPath(barPath, Offset(0f, with(density) { 4.dp.toPx() }))
+            }
+            drawPath(
+                path = shadowPath,
+                color = shadowColor,
+            )
+
+            // Main bar fill
+            drawPath(path = barPath, color = barFill)
+
+            // Crisp hairline optical rim following the curved wave edge
+            drawPath(
+                path = barPath,
+                color = rimColor,
+                style = Stroke(width = with(density) { 0.9.dp.toPx() }),
+            )
+        }
+
+        // Raised sliding circular active bubble
+        val bubbleX = (activeCenterX - bubbleOuterPx / 2f).roundToInt()
+        val bubbleY = with(density) { 1.dp.toPx() }.roundToInt()
+        val activeItem = items.getOrNull(lastValidIdx)
+        val isCatatActive = activeItem?.isAccentCenter == true
+        val iconRotation by animateFloatAsState(
+            targetValue = if (isCatatActive) 45f else 0f,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "bubbleIconRot",
+        )
+
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.shadow(
-                            elevation = 16.dp,
-                            shape = capsuleShape,
-                            ambientColor = PineDeep.copy(alpha = if (ext.isDark) 0.45f else 0.14f),
-                            spotColor = PineDeep.copy(alpha = if (ext.isDark) 0.45f else 0.14f),
-                        )
-                    } else {
-                        Modifier
-                    },
+                .offset { IntOffset(bubbleX, bubbleY) }
+                .size(bubbleOuterSize)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = if (ext.isDark) Color.Black.copy(alpha = 0.65f) else PineDeep.copy(alpha = 0.16f),
+                    spotColor = if (ext.isDark) Color.Black.copy(alpha = 0.65f) else PineDeep.copy(alpha = 0.18f),
                 )
-                .clip(capsuleShape)
-                .then(
-                    if (useBlur) {
-                        Modifier.hazeBlur(
-                            input = HazeInput.Sources(hazeState),
-                            style = blurStyle,
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .background(containerColor)
-                .border(width = 0.75.dp, brush = borderBrush, shape = capsuleShape)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .clip(CircleShape)
+                .background(barFill)
+                .border(width = 0.8.dp, color = rimColor, shape = CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val slotWidth = maxWidth / items.size.coerceAtLeast(1)
-                val indicatorOffset by animateDpAsState(
-                    targetValue = slotWidth * targetSlot,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = Spring.StiffnessMediumLow,
+            Box(
+                modifier = Modifier
+                    .size(bubbleInnerSize)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            if (ext.isDark) {
+                                listOf(Color(0xFFCCF878), LimeAccent)
+                            } else {
+                                listOf(Color(0xFFCCF878), LimeAccent)
+                            },
+                        ),
                     ),
-                    label = "navSlideOffset",
-                )
-
-                // Clean sliding capsule strictly for outer tabs (never hugs/clips the center '+' FAB)
-                Box(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(slotWidth)
-                        .fillMaxHeight()
-                        .padding(horizontal = 3.dp, vertical = 1.dp)
-                        .graphicsLayer { alpha = indicatorAlpha }
-                        .clip(capsuleShape)
-                        .background(indicatorColor),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items.forEachIndexed { idx, item ->
-                        if (item.isAccentCenter) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        } else {
-                            val isSelected = idx == selectedIndex
-                            val activeTint = if (ext.isDark) LimeAccent else PinePrimary
-                            val idleTint = if (ext.isDark) Color.White.copy(alpha = 0.62f) else ext.textMuted
-                            val tint by animateColorAsState(
-                                targetValue = if (isSelected) activeTint else idleTint,
-                                animationSpec = tween(durationMillis = 170),
-                                label = "navTint",
-                            )
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (isSelected) 1.12f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                                label = "navIconScale",
-                            )
-                            val interactionSource = remember { MutableInteractionSource() }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(capsuleShape)
-                                    .pressScale(interactionSource, pressedScale = 0.92f)
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null,
-                                        onClick = { onSelect(item) },
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                    tint = tint,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        },
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        lineHeight = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    color = tint,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
+                contentAlignment = Alignment.Center,
+            ) {
+                if (activeItem != null) {
+                    Icon(
+                        imageVector = activeItem.icon,
+                        contentDescription = activeItem.label,
+                        tint = PineDeep,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                rotationZ = if (activeItem.isAccentCenter) iconRotation else 0f
+                            },
+                    )
                 }
             }
         }
 
-        // Raised, larger iconic center '+' FAB with soft 3D depth (zero ripple overlay)
-        val centerItem = items.getOrNull(centerIndex)
-        if (centerItem != null) {
-            val centerInteraction = remember { MutableInteractionSource() }
-            val fabFg by animateColorAsState(
-                targetValue = if (isCenterActive) LimeAccent else PineDeep,
-                animationSpec = tween(durationMillis = 180),
-                label = "fabFg",
-            )
-            val fabRotation by animateFloatAsState(
-                targetValue = if (isCenterActive) 45f else 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                label = "fabRotation",
-            )
-            val fabBrush = if (isCenterActive) {
-                Brush.verticalGradient(listOf(PineMid, PineDeep))
-            } else {
-                Brush.verticalGradient(listOf(Color(0xFFCCF878), LimeAccent))
-            }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .size(56.dp)
-                    .pressScale(centerInteraction, pressedScale = 0.90f)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = CircleShape,
-                        ambientColor = if (isCenterActive) PineDeep.copy(alpha = 0.35f) else LimeAccent.copy(alpha = 0.40f),
-                        spotColor = if (isCenterActive) PineDeep.copy(alpha = 0.35f) else LimeAccent.copy(alpha = 0.40f),
-                    )
-                    .clip(CircleShape)
-                    .background(fabBrush)
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
-                        ),
-                        shape = CircleShape,
-                    )
-                    .clickable(
-                        interactionSource = centerInteraction,
-                        indication = null,
-                        onClick = { onSelect(centerItem) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = centerItem.icon,
-                    contentDescription = centerItem.label,
-                    tint = fabFg,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer { rotationZ = fabRotation },
+        // Fixed tap slots + icons (hidden on active slot because icon sits inside floating circle) + labels
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = innerPadDp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { idx, item ->
+                val isSelected = idx == lastValidIdx
+                val iconAlpha by animateFloatAsState(
+                    targetValue = if (isSelected) 0f else 1f,
+                    animationSpec = tween(durationMillis = 150),
+                    label = "slotIconAlpha",
                 )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) activeLabelColor else idleTint,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "slotLabelColor",
+                )
+                val interactionSource = remember { MutableInteractionSource() }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(barHeight)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) onSelect(item)
+                            },
+                        ),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = idleTint,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    alpha = iconAlpha
+                                    translationY = if (isSelected) -10f else 0f
+                                },
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = if (isSelected) 10.5.sp else 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            color = labelColor,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }
@@ -316,43 +337,22 @@ fun GlassSlidingNavBar(
 @Composable
 fun GlassPillSurface(
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val ext = LocalSakuKuColors.current
     val shape = RoundedCornerShape(9999.dp)
-    val useBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
-    val fill = if (useBlur) ext.glassPillFill.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surface
-    val blurStyle = remember {
-        HazeBlurStyle {
-            blurRadius(14.dp)
-        }
-    }
-
     Surface(
-        modifier = modifier
-            .then(
-                if (useBlur) {
-                    Modifier
-                        .clip(shape)
-                        .hazeBlur(
-                            input = HazeInput.Sources(hazeState),
-                            style = blurStyle,
-                        )
-                } else {
-                    Modifier
-                },
-            ),
+        modifier = modifier,
         shape = shape,
-        color = fill,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = 0.6.dp,
-            color = if (ext.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.05f),
+            width = 0.8.dp,
+            color = ext.pillBorder,
         ),
-        shadowElevation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 4.dp else 2.dp,
+        shadowElevation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 2.dp else 1.dp,
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
             content = content,
         )
@@ -363,14 +363,11 @@ fun GlassPillSurface(
 fun PineHeroCard(
     dark: Boolean,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 22.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val brush = if (dark) {
-        Brush.linearGradient(listOf(Color(0xFF0A3226), PinePrimary, Color(0xFF176A51)))
-    } else {
-        Brush.linearGradient(listOf(PineDeep, PinePrimary, Color(0xFF176E54)))
-    }
+    val ext = LocalSakuKuColors.current
+    val brush = Brush.linearGradient(listOf(ext.heroStart, ext.heroMid, ext.heroEnd))
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
@@ -378,10 +375,10 @@ fun PineHeroCard(
             .then(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Modifier.shadow(
-                        elevation = 14.dp,
+                        elevation = 10.dp,
                         shape = shape,
-                        ambientColor = PineDeep.copy(alpha = 0.28f),
-                        spotColor = PineDeep.copy(alpha = 0.28f),
+                        ambientColor = PineDeep.copy(alpha = if (dark) 0.45f else 0.22f),
+                        spotColor = PineDeep.copy(alpha = if (dark) 0.45f else 0.22f),
                     )
                 } else {
                     Modifier
@@ -390,13 +387,13 @@ fun PineHeroCard(
             .clip(shape)
             .background(brush)
             .border(
-                width = 0.8.dp,
+                width = 0.85.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.20f), Color.Transparent),
+                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f)),
                 ),
                 shape = shape,
             )
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         content = content,
     )
 }
@@ -408,7 +405,7 @@ fun RupiahAmountText(
     color: Color,
     modifier: Modifier = Modifier,
     prefixColor: Color = color.copy(alpha = 0.8f),
-    digitSize: TextUnit = 30.sp,
+    digitSize: TextUnit = 28.sp,
 ) {
     Row(
         modifier = modifier,
@@ -417,7 +414,7 @@ fun RupiahAmountText(
         Text(
             text = prefix,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = (digitSize.value * 0.62f).sp,
+                fontSize = (digitSize.value * 0.60f).sp,
                 fontWeight = FontWeight.SemiBold,
                 color = prefixColor,
             ),

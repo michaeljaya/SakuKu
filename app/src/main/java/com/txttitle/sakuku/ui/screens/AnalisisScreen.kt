@@ -62,19 +62,15 @@ import com.txttitle.sakuku.ui.components.pressScale
 import com.txttitle.sakuku.ui.components.rememberAnimatedLong
 import com.txttitle.sakuku.ui.components.staggeredEntrance
 import com.txttitle.sakuku.ui.navigation.MainUiState
-import com.txttitle.sakuku.ui.theme.AmberLight
 import com.txttitle.sakuku.ui.theme.AmberOnPine
 import com.txttitle.sakuku.ui.theme.ExpenseOnPine
-import com.txttitle.sakuku.ui.theme.IncomeLight
-import com.txttitle.sakuku.ui.theme.InfoLight
 import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.OnPineMuted
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+import java.util.Locale
 
 private data class CategorySlice(
     val label: String,
@@ -86,8 +82,7 @@ private data class CategorySlice(
 @Composable
 fun AnalisisScreen(
     state: MainUiState,
-    hazeState: HazeState,
-    bottomContentPadding: Dp = 140.dp,
+    bottomContentPadding: Dp = 136.dp,
     onOpenPeriodPicker: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onNavigateCatat: () -> Unit,
@@ -95,12 +90,42 @@ fun AnalisisScreen(
     val ext = LocalSakuKuColors.current
     val hide = state.prefs.hideBalance
     val txs = state.periodTransactions
-    val expenses = txs.filter { it.tipe == "PENGELUARAN" }
-    val incomes = txs.filter { it.tipe == "PEMASUKAN" }
     val totalOut = state.totalKeluar
     val totalIn = state.totalMasuk
+
+    val analytics = remember(txs, totalOut, totalIn, ext.isDark) {
+        val expenses = txs.filter { it.tipe == "PENGELUARAN" }
+        val incomes = txs.filter { it.tipe == "PEMASUKAN" }
+        val slices = expenses.groupBy { it.kategori }
+            .mapValues { (_, items) -> items.sumOf { it.nominal } }
+            .entries.sortedByDescending { it.value }
+            .mapIndexed { idx, (kat, sum) ->
+                CategorySlice(
+                    label = kat,
+                    amount = sum,
+                    pct = if (totalOut > 0L) (sum.toDouble() / totalOut.toDouble()) * 100.0 else 0.0,
+                    color = categoryChartColor(kat, idx, ext.isDark),
+                )
+            }
+        val byWallet = expenses.groupBy { it.kantong }
+            .mapValues { (_, items) -> items.sumOf { it.nominal } }
+            .entries.sortedByDescending { it.value }
+        val byIncome = incomes.groupBy { it.kategori }
+            .mapValues { (_, items) -> items.sumOf { it.nominal } }
+            .entries.sortedByDescending { it.value }
+        val top3 = expenses.sortedByDescending { it.nominal }.take(3)
+        val prioritasSum = expenses.filter { it.isPrioritas }.sumOf { it.nominal }
+        Quadruple(slices, byWallet, byIncome, Triple(top3, prioritasSum, totalOut - prioritasSum))
+    }
+
+    val slices = analytics.first
+    val byWallet = analytics.second
+    val byIncome = analytics.third
+    val (top3, prioritasSum, biasaSum) = analytics.fourth
+
     val animatedNet = rememberAnimatedLong(state.totalSaldo)
     val animatedIn = rememberAnimatedLong(totalIn)
+    val animatedOut = rememberAnimatedLong(totalOut)
     val animatedAvgOut = rememberAnimatedLong(state.rataKeluar)
 
     // 0 = Donat, 1 = Batang, 2 = Pie, 3 = Daftar
@@ -110,10 +135,9 @@ fun AnalisisScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .hazeSource(hazeState)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Row(
@@ -125,12 +149,12 @@ fun AnalisisScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Analisis Keuangan",
-                        style = MaterialTheme.typography.headlineSmall,
+                        text = "Analisis",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Visualisasi arus kas dan sebaran transaksi.",
+                        text = "${txs.size} transaksi pada periode ini",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.textMuted,
                     )
@@ -142,8 +166,14 @@ fun AnalisisScreen(
             }
         }
 
-        // Card 1: Ringkasan Arus Kas (Pine Hero + income vs expense ratio bar)
+        // Ringkasan Arus Kas card matching the requested 2x2 V1 layout
         item {
+            val netPrefix = when {
+                animatedNet > 0L -> "+Rp "
+                animatedNet < 0L -> "-Rp "
+                else -> "Rp "
+            }
+            val netDigits = FormatUtils.formatDigits(animatedNet)
             PineHeroCard(
                 dark = ext.isDark,
                 modifier = Modifier.staggeredEntrance(1),
@@ -151,82 +181,113 @@ fun AnalisisScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             text = "Ringkasan Arus Kas",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                         )
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(9999.dp))
-                                .background(PineDeep.copy(alpha = 0.72f))
+                                .background(Color.Black.copy(alpha = 0.28f))
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = "${txs.size} transaksi",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OnPineMuted,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = TABULAR_NUMS,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Arus Kas Bersih",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnPineMuted,
-                    )
-                    Text(
-                        text = if (hide) "Rp ••••••" else FormatUtils.formatRp(animatedNet),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            color = if (state.totalSaldo >= 0L) LimeAccent else ExpenseOnPine,
-                            fontFeatureSettings = TABULAR_NUMS,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
 
-                    val cashflowSum = (totalIn + totalOut).coerceAtLeast(1L)
-                    val inRatio by animateFloatAsState(
-                        targetValue = if (totalIn + totalOut == 0L) 0.5f else totalIn.toFloat() / cashflowSum.toFloat(),
-                        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-                        label = "cashflowRatio",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(9999.dp))
-                            .background(ExpenseOnPine.copy(alpha = 0.85f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(inRatio.coerceIn(0f, 1f))
-                                .height(6.dp)
-                                .background(LimeAccent),
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column {
-                            Text("Pemasukan", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Total Masuk", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = if (hide) "+Rp ••••••" else "+Rp ${FormatUtils.formatDigits(animatedIn)}",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_NUMS),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS,
+                                ),
                                 color = LimeAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Total Keluar", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = if (hide) "-Rp ••••••" else "-Rp ${FormatUtils.formatDigits(animatedOut)}",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS,
+                                ),
+                                color = ExpenseOnPine,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Arus Kas Bersih", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = if (hide) "Rp ••••••" else "$netPrefix$netDigits",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS,
+                                ),
+                                color = if (state.totalSaldo >= 0L) LimeAccent else ExpenseOnPine,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             Text("Rata-rata Keluar", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = if (hide) "Rp ••••••" else FormatUtils.formatRp(animatedAvgOut),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_NUMS),
+                                text = if (hide) "Rp ••••••" else "Rp ${FormatUtils.formatDigits(animatedAvgOut)} / transaksi",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TABULAR_NUMS,
+                                ),
                                 color = AmberOnPine,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -237,8 +298,8 @@ fun AnalisisScreen(
         if (txs.isEmpty()) {
             item {
                 EmptyStateCard(
-                    title = "Belum ada data untuk dianalisis",
-                    description = "Tambahkan transaksi di periode ini agar grafik batang, donat, pie, dan ringkasan muncul.",
+                    title = "Belum ada transaksi",
+                    description = "Catat transaksi pertama untuk melihat ringkasan pengeluaran pada periode ini.",
                     actionLabel = "Catat Transaksi",
                     onAction = onNavigateCatat,
                 )
@@ -246,33 +307,21 @@ fun AnalisisScreen(
             return@LazyColumn
         }
 
-        // Card 2: Interactive Pengeluaran per Kategori (Donat / Batang / Pie / Daftar)
+        // Compact Pengeluaran per Kategori card with side-by-side Donut/Pie
         item {
-            val slices = expenses.groupBy { it.kategori }
-                .mapValues { (_, items) -> items.sumOf { it.nominal } }
-                .entries.sortedByDescending { it.value }
-                .mapIndexed { idx, (kat, sum) ->
-                    CategorySlice(
-                        label = kat,
-                        amount = sum,
-                        pct = if (totalOut > 0L) (sum.toDouble() / totalOut.toDouble()) * 100.0 else 0.0,
-                        color = categoryChartColor(kat, idx, ext.isDark),
-                    )
-                }
-
             SakuKuCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 modifier = Modifier.staggeredEntrance(2),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = "Pengeluaran per Kategori",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
 
@@ -287,56 +336,81 @@ fun AnalisisScreen(
                             options = listOf("Donat", "Batang", "Pie", "Daftar"),
                             selectedIndex = chartMode,
                             onSelect = { chartMode = it },
-                            height = 40.dp,
+                            height = 38.dp,
                         )
 
                         AnimatedContent(
                             targetState = chartMode,
-                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                             label = "chartModeSwitch",
                         ) { mode ->
                             when (mode) {
-                                0 -> CategoryDonutChart(slices = slices, totalOut = totalOut, hide = hide)
-                                1 -> CategoryBarChart(slices = slices, hide = hide)
-                                2 -> CategoryPieChart(slices = slices, hide = hide)
+                                0 -> Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    CategoryDonutChart(slices = slices, totalOut = totalOut, hide = hide)
+                                    CategoryLegendColumn(
+                                        slices = slices.take(5),
+                                        hide = hide,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CategoryBarChart(slices = slices, hide = hide)
+                                    if (slices.size > 5) {
+                                        HorizontalDivider(color = ext.border.copy(alpha = 0.4f))
+                                        CategoryLegendColumn(slices = slices, hide = hide, modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                                2 -> Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    CategoryPieChart(slices = slices, hide = hide)
+                                    CategoryLegendColumn(
+                                        slices = slices.take(5),
+                                        hide = hide,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                                 else -> CategoryBarList(slices = slices, hide = hide)
                             }
                         }
 
-                        if (chartMode != 3) {
-                            HorizontalDivider(color = ext.border.copy(alpha = 0.45f))
-                            CategoryLegendGrid(slices = slices, hide = hide)
+                        if ((chartMode == 0 || chartMode == 2) && slices.size > 5) {
+                            HorizontalDivider(color = ext.border.copy(alpha = 0.4f))
+                            CategoryLegendColumn(slices = slices.drop(5), hide = hide, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
             }
         }
 
-        // Card 3: Prioritas vs Biasa
+        // Prioritas vs Biasa (compact)
         item {
-            val prioritasSum = expenses.filter { it.isPrioritas }.sumOf { it.nominal }
-            val biasaSum = totalOut - prioritasSum
             val prioPct = if (totalOut > 0L) (prioritasSum.toDouble() / totalOut.toDouble()) * 100.0 else 0.0
-
             SakuKuCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 modifier = Modifier.staggeredEntrance(3),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = "Prioritas vs Biasa",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     BudgetProgressBar(
                         progress = (prioPct / 100.0).toFloat(),
-                        color = if (ext.isDark) LimeAccent else PinePrimary,
-                        height = 12.dp,
+                        color = ext.income,
+                        height = 8.dp,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -345,16 +419,16 @@ fun AnalisisScreen(
                         Column {
                             Text("Prioritas (${FormatUtils.formatPercent(prioPct)})", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                             Text(
-                                text = if (hide) "Rp ••••••" else FormatUtils.formatRp(prioritasSum),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_NUMS),
-                                color = if (ext.isDark) LimeAccent else PinePrimary,
+                                text = if (hide) "Rp ••••" else FormatUtils.formatRp(prioritasSum),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR_NUMS),
+                                color = ext.income,
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("Biasa (${FormatUtils.formatPercent(100.0 - prioPct)})", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                             Text(
-                                text = if (hide) "Rp ••••••" else FormatUtils.formatRp(biasaSum),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_NUMS),
+                                text = if (hide) "Rp ••••" else FormatUtils.formatRp(biasaSum),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR_NUMS),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -363,25 +437,21 @@ fun AnalisisScreen(
             }
         }
 
-        // Card 4: Pengeluaran per Kantong (with mini bars)
+        // Pengeluaran per Kantong
         item {
-            val byWallet = expenses.groupBy { it.kantong }
-                .mapValues { (_, items) -> items.sumOf { it.nominal } }
-                .entries.sortedByDescending { it.value }
-
             SakuKuCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 modifier = Modifier.staggeredEntrance(4),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         text = "Pengeluaran per Kantong",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (byWallet.isEmpty()) {
@@ -389,19 +459,19 @@ fun AnalisisScreen(
                     } else {
                         byWallet.forEach { (wallet, sum) ->
                             val pct = if (totalOut > 0L) (sum.toDouble() / totalOut.toDouble()) * 100.0 else 0.0
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
                                         text = "$wallet (${FormatUtils.formatPercent(pct)})",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = if (hide) "Rp ••••••" else FormatUtils.formatRp(sum),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                        text = if (hide) "Rp ••••" else FormatUtils.formatRp(sum),
+                                        style = MaterialTheme.typography.bodySmall.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             fontFeatureSettings = TABULAR_NUMS,
                                         ),
@@ -410,8 +480,8 @@ fun AnalisisScreen(
                                 }
                                 BudgetProgressBar(
                                     progress = (pct / 100.0).toFloat(),
-                                    color = if (ext.isDark) Color(0xFF38BDF8) else InfoLight,
-                                    height = 6.dp,
+                                    color = ext.info,
+                                    height = 5.dp,
                                 )
                             }
                         }
@@ -420,22 +490,21 @@ fun AnalisisScreen(
             }
         }
 
-        // Card 5: Top 3 Pengeluaran Terbesar
+        // Top 3 Pengeluaran Terbesar
         item {
-            val top3 = expenses.sortedByDescending { it.nominal }.take(3)
             SakuKuCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 modifier = Modifier.staggeredEntrance(5),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = "3 Pengeluaran Terbesar",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (top3.isEmpty()) {
@@ -443,39 +512,40 @@ fun AnalisisScreen(
                     } else {
                         top3.forEachIndexed { idx, tx ->
                             val rowInteraction = remember { MutableInteractionSource() }
-                            if (idx > 0) HorizontalDivider(color = ext.border.copy(alpha = 0.45f))
+                            if (idx > 0) HorizontalDivider(color = ext.border.copy(alpha = 0.4f))
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pressScale(rowInteraction, pressedScale = 0.98f)
                                     .clickable(interactionSource = rowInteraction, indication = null) { onOpenDetail(tx.id) }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                                     color = ext.textMuted,
-                                    modifier = Modifier.width(24.dp),
+                                    modifier = Modifier.width(20.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = tx.judul,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "${tx.kategori} • ${tx.kantong}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                         color = ext.textMuted,
                                     )
                                 }
-                                Spacer(modifier = Modifier.size(8.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (hide) "-Rp ••••••" else FormatUtils.formatSignedRp(tx.nominal, tx.tipe),
-                                    style = MaterialTheme.typography.titleSmall.copy(
+                                    text = if (hide) "-Rp ••••" else FormatUtils.formatSignedRp(tx.nominal, tx.tipe),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
                                         color = ext.expense,
                                         fontFeatureSettings = TABULAR_NUMS,
                                     ),
@@ -487,25 +557,21 @@ fun AnalisisScreen(
             }
         }
 
-        // Card 6: Sumber Pemasukan
+        // Sumber Pemasukan
         item {
-            val byIncome = incomes.groupBy { it.kategori }
-                .mapValues { (_, items) -> items.sumOf { it.nominal } }
-                .entries.sortedByDescending { it.value }
-
             SakuKuCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 modifier = Modifier.staggeredEntrance(6),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = "Sumber Pemasukan",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (byIncome.isEmpty()) {
@@ -519,12 +585,12 @@ fun AnalisisScreen(
                             ) {
                                 Text(
                                     text = "$kat (${FormatUtils.formatPercent(pct)})",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = if (hide) "+Rp ••••••" else "+Rp ${FormatUtils.formatDigits(sum)}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                    text = if (hide) "+Rp ••••" else "+Rp ${FormatUtils.formatDigits(sum)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = ext.income,
                                         fontFeatureSettings = TABULAR_NUMS,
@@ -539,6 +605,13 @@ fun AnalisisScreen(
     }
 }
 
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
+
 @Composable
 private fun CategoryDonutChart(
     slices: List<CategorySlice>,
@@ -550,27 +623,24 @@ private fun CategoryDonutChart(
     LaunchedEffect(slices) { drawn = true }
     val sweepScale by animateFloatAsState(
         targetValue = if (drawn) 1f else 0f,
-        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "donutSweep",
     )
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp),
+        modifier = Modifier.size(132.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(184.dp)) {
-            val strokePx = 28.dp.toPx()
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 20.dp.toPx()
             val inset = strokePx / 2f
             val arcSize = Size(size.width - strokePx, size.height - strokePx)
             val topLeft = Offset(inset, inset)
             var startAngle = -90f
             val total = slices.sumOf { it.amount }.coerceAtLeast(1L).toFloat()
 
-            // Subtle empty ring base
             drawArc(
-                color = if (ext.isDark) Color(0xFF1F2D27) else Color(0xFFEDF1EE),
+                color = if (ext.isDark) Color(0xFF1A1E1C) else Color(0xFFEDF1EE),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -598,13 +668,14 @@ private fun CategoryDonutChart(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "Total Keluar",
-                style = MaterialTheme.typography.labelSmall,
+                text = "Keluar",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = ext.textMuted,
             )
             Text(
-                text = if (hide) "••••••" else shortRupiah(totalOut),
-                style = MaterialTheme.typography.titleLarge.copy(
+                text = if (hide) "••••" else shortRupiah(totalOut),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = TABULAR_NUMS,
                 ),
@@ -619,22 +690,20 @@ private fun CategoryPieChart(
     slices: List<CategorySlice>,
     hide: Boolean,
 ) {
-    val surfaceColor = if (LocalSakuKuColors.current.isDark) Color(0xFF141F1A) else Color.White
+    val surfaceColor = MaterialTheme.colorScheme.surface
     var drawn by remember(slices) { mutableStateOf(false) }
     LaunchedEffect(slices) { drawn = true }
     val sweepScale by animateFloatAsState(
         targetValue = if (drawn) 1f else 0f,
-        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "pieSweep",
     )
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp),
+        modifier = Modifier.size(132.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(184.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             var startAngle = -90f
             val total = slices.sumOf { it.amount }.coerceAtLeast(1L).toFloat()
             slices.forEach { slice ->
@@ -651,7 +720,7 @@ private fun CategoryPieChart(
                         startAngle = startAngle,
                         sweepAngle = sweep,
                         useCenter = true,
-                        style = Stroke(width = 3.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx()),
                     )
                 }
                 startAngle += sweep
@@ -662,9 +731,9 @@ private fun CategoryPieChart(
                 modifier = Modifier
                     .clip(RoundedCornerShape(9999.dp))
                     .background(surfaceColor.copy(alpha = 0.85f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
-                Text("Mode Privasi", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text("Privasi", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -681,16 +750,16 @@ private fun CategoryBarChart(
     LaunchedEffect(slices) { grown = true }
     val growth by animateFloatAsState(
         targetValue = if (grown) 1f else 0f,
-        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "barGrowth",
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp)
-            .padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .height(156.dp)
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         slices.take(6).forEach { slice ->
@@ -706,15 +775,15 @@ private fun CategoryBarChart(
                     color = ext.textMuted,
                     maxLines = 1,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
-                        .height((140f * ratio.coerceAtLeast(0.05f)).dp)
-                        .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                        .fillMaxWidth(0.68f)
+                        .height((104f * ratio.coerceAtLeast(0.06f)).dp)
+                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
                         .background(slice.color),
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = slice.label.split(" ").first(),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -733,40 +802,54 @@ private fun CategoryBarList(
     slices: List<CategorySlice>,
     hide: Boolean,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         slices.forEach { slice ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(slice.color),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${slice.label} (${FormatUtils.formatPercent(slice.pct)})",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "${slice.label} (${FormatUtils.formatPercent(slice.pct)})",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = if (hide) "Rp ••••••" else FormatUtils.formatRp(slice.amount),
-                        style = MaterialTheme.typography.bodyMedium.copy(
+                        text = if (hide) "Rp ••••" else FormatUtils.formatRp(slice.amount),
+                        style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = TABULAR_NUMS,
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                BudgetProgressBar(progress = (slice.pct / 100.0).toFloat(), color = slice.color)
+                BudgetProgressBar(progress = (slice.pct / 100.0).toFloat(), color = slice.color, height = 5.dp)
             }
         }
     }
 }
 
 @Composable
-private fun CategoryLegendGrid(
+private fun CategoryLegendColumn(
     slices: List<CategorySlice>,
     hide: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val ext = LocalSakuKuColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         slices.forEach { slice ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -774,28 +857,30 @@ private fun CategoryLegendGrid(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
                         .background(slice.color),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(7.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = slice.label,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = FormatUtils.formatPercent(slice.pct),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = TABULAR_NUMS),
+                        color = ext.textMuted,
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = slice.label,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = FormatUtils.formatPercent(slice.pct),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_NUMS),
-                    color = ext.textMuted,
-                    modifier = Modifier.padding(end = 10.dp),
-                )
-                Text(
-                    text = if (hide) "Rp ••••" else FormatUtils.formatRp(slice.amount),
+                    text = if (hide) "••••" else shortRupiah(slice.amount),
                     style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TABULAR_NUMS,
                     ),
@@ -806,22 +891,35 @@ private fun CategoryLegendGrid(
     }
 }
 
-private fun shortRupiah(amount: Long): String = when {
-    amount >= 1_000_000_000L -> "${FormatUtils.formatPercent(amount / 1_000_000_000.0).removeSuffix("%")}M"
-    amount >= 1_000_000L -> "${String.format(java.util.Locale.forLanguageTag("id-ID"), "%.1f", amount / 1_000_000.0).replace(",0", "")}jt"
-    amount >= 1_000L -> "${amount / 1_000L}rb"
-    else -> "Rp $amount"
+private fun shortRupiah(amount: Long): String {
+    val abs = kotlin.math.abs(amount)
+    val sign = if (amount < 0L) "-" else ""
+    return when {
+        abs >= 1_000_000_000L -> "$sign${String.format(Locale.forLanguageTag("id-ID"), "%.1f", abs / 1_000_000_000.0).replace(",0", "")}M"
+        abs >= 1_000_000L -> "$sign${String.format(Locale.forLanguageTag("id-ID"), "%.1f", abs / 1_000_000.0).replace(",0", "")}jt"
+        abs >= 1_000L -> "$sign${abs / 1_000L}rb"
+        else -> "${sign}Rp $abs"
+    }
 }
 
+// Guaranteed distinct, high-contrast colors for EVERY expense category (zero collisions with Lainnya)
 private fun categoryChartColor(kategori: String, index: Int, isDark: Boolean): Color = when (kategori) {
-    "Makan & Minum" -> if (isDark) LimeAccent else PinePrimary
-    "Transportasi" -> if (isDark) Color(0xFF38BDF8) else InfoLight
-    "Tagihan" -> if (isDark) Color(0xFFFBBF24) else AmberLight
-    "Belanja" -> if (isDark) Color(0xFFFB7185) else Color(0xFFBE123C)
-    "Kesehatan" -> if (isDark) Color(0xFF4ADE80) else IncomeLight
-    else -> when (index % 3) {
-        0 -> if (isDark) LimeAccent else PinePrimary
-        1 -> if (isDark) Color(0xFF38BDF8) else InfoLight
-        else -> if (isDark) Color(0xFFFBBF24) else AmberLight
+    "Makan & Minum" -> if (isDark) Color(0xFFFB923C) else Color(0xFFEA580C)
+    "Transportasi" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    "Belanja" -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
+    "Tagihan" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    "Kesehatan" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    "Pendidikan" -> if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+    "Hiburan" -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
+    "Donasi & Sosial" -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+    "Cicilan & Utang" -> if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C)
+    "Perawatan" -> if (isDark) Color(0xFFF472B6) else Color(0xFFDB2777)
+    "Rumah Tangga" -> if (isDark) Color(0xFF22D3EE) else Color(0xFF0891B2)
+    "Transfer" -> if (isDark) Color(0xFF4ADE80) else PinePrimary
+    "Lainnya" -> if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+    else -> {
+        val fallbackLight = listOf(Color(0xFFEA580C), Color(0xFF0284C7), Color(0xFFE11D48), Color(0xFF059669), Color(0xFF7C3AED), Color(0xFFD97706))
+        val fallbackDark = listOf(Color(0xFFFB923C), Color(0xFF38BDF8), Color(0xFFFB7185), Color(0xFF34D399), Color(0xFFA78BFA), Color(0xFFFBBF24))
+        if (isDark) fallbackDark[index % fallbackDark.size] else fallbackLight[index % fallbackLight.size]
     }
 }

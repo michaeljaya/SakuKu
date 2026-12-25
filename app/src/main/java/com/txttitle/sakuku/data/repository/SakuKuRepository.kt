@@ -3,8 +3,11 @@ package com.txttitle.sakuku.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import com.txttitle.sakuku.data.local.PreferencesManager
 import com.txttitle.sakuku.data.local.SakuKuDatabase
 import com.txttitle.sakuku.data.local.SyncState
@@ -15,6 +18,8 @@ import com.txttitle.sakuku.data.local.TxSource
 import com.txttitle.sakuku.data.local.UserPrefs
 import com.txttitle.sakuku.data.parser.ReceiptTextParser
 import com.txttitle.sakuku.data.parser.VoiceTextParser
+import com.txttitle.sakuku.data.remote.AuthUsernameRequest
+import com.txttitle.sakuku.data.remote.AuthUsernameResponse
 import com.txttitle.sakuku.data.remote.ParseReceiptRequest
 import com.txttitle.sakuku.data.remote.ParseReceiptResponse
 import com.txttitle.sakuku.data.remote.ParseVoiceRequest
@@ -25,19 +30,26 @@ import com.txttitle.sakuku.data.remote.RemoteProfileDto
 import com.txttitle.sakuku.data.remote.RemoteTransactionDto
 import com.txttitle.sakuku.data.remote.RemoteTransactionItemDto
 import com.txttitle.sakuku.data.remote.SupabaseProvider
+import com.txttitle.sakuku.data.security.SecurityUtils
 import com.txttitle.sakuku.sync.SyncWorker
 import com.txttitle.sakuku.widget.WidgetUpdater
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.storage.storage
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -47,6 +59,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 
 data class ReceiptParseOutcome(
@@ -54,12 +67,18 @@ data class ReceiptParseOutcome(
     val warning: String?,
     val receipt: ParsedReceiptDto,
     val savedLocalPath: String?,
+    val isLikelyReceipt: Boolean = true,
 )
 
 data class VoiceParseOutcome(
     val mode: String,
     val warning: String?,
     val transactions: List<ParsedVoiceTxDto>,
+)
+
+data class SignUpOutcome(
+    val message: String,
+    val recoveryCode: String? = null,
 )
 
 class SakuKuRepository(
@@ -69,6 +88,12 @@ class SakuKuRepository(
 ) {
     private val dao = db.transactionDao()
     private val supabase = SupabaseProvider.client
+    private val syncMutex = Mutex()
+    private val avatarSignedUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    @Volatile
+    private var lastLocalThemeWriteMs: Long = 0L
+    @Volatile
+    private var lastLocalPrivacyWriteMs: Long = 0L
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -83,31 +108,328 @@ class SakuKuRepository(
     fun currentUserId(): String? = supabase.auth.currentUserOrNull()?.id
     fun currentUserEmail(): String? = supabase.auth.currentUserOrNull()?.email
 
+    private fun usernameToSyntheticEmail(username: String): String {
+        val clean = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
+        return "$clean@users.sakuku.app"
+    }
+
     fun observeTransaction(id: String): Flow<TransactionWithItems?> = dao.observeByIdWithItems(id)
 
-    suspend fun signIn(email: String, password: String): Result<Unit> = runCatching {
+    suspend fun signInWithUsername(username: String, password: String): Result<Unit> = runCatching {
+        val clean = username.trim().lowercase()
+        require(USERNAME_REGEX.matches(clean)) {
+            "Username hanya boleh huruf, angka, titik, atau garis bawah (3 sampai 24 karakter)."
+        }
+        val email = usernameToSyntheticEmail(clean)
         supabase.auth.signInWith(Email) {
-            this.email = email.trim()
+            this.email = email
             this.password = password
         }
+        avatarSignedUrlCache.clear()
+        prefs.updateAvatar(localPath = null, remotePath = null)
+        deleteLegacyAvatarFile()
+        prefs.updateUsername(clean)
         prefs.setGuestMode(false)
         syncAll()
     }
 
-    suspend fun signUp(displayName: String, email: String, password: String): Result<String> = runCatching {
-        supabase.auth.signUpWith(Email) {
-            this.email = email.trim()
-            this.password = password
-            data = buildJsonObject { put("display_name", displayName.trim()) }
+    suspend fun signUpWithUsername(displayName: String, username: String, password: String): Result<SignUpOutcome> = runCatching {
+        val clean = username.trim().lowercase()
+        val cleanName = displayName.trim().ifBlank { clean }.take(40)
+        require(USERNAME_REGEX.matches(clean)) {
+            "Username hanya boleh huruf, angka, titik, atau garis bawah (3 sampai 24 karakter)."
         }
-        prefs.updateDisplayName(displayName.trim())
-        prefs.setGuestMode(false)
-        if (currentUserId() != null) {
+        require(password.length in 6..72) {
+            "Password harus 6 sampai 72 karakter."
+        }
+
+        val recoveryCode = SecurityUtils.generateRecoveryCode()
+        val recoveryHash = SecurityUtils.sha256Hex(SecurityUtils.normalizeRecoveryCode(recoveryCode))
+
+        // Pass a JsonObject directly so supabase-kt sends a JSON object instead of double-encoding a String.
+        val payload = buildJsonObject {
+            put("action", "signup")
+            put("username", clean)
+            put("password", password)
+            put("display_name", cleanName)
+            put("recovery_code_hash", recoveryHash)
+        }
+        val edgeRes = try {
+            val response = supabase.functions.invoke(
+                function = "auth-username",
+                body = payload,
+                headers = Headers.build {
+                    append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                },
+            )
+            json.decodeFromString(AuthUsernameResponse.serializer(), response.bodyAsText())
+        } catch (err: RestException) {
+            val parsedError = runCatching {
+                json.decodeFromString(AuthUsernameResponse.serializer(), err.error).error
+            }.getOrNull() ?: runCatching {
+                val rawBody = err.response.bodyAsText()
+                json.decodeFromString(AuthUsernameResponse.serializer(), rawBody).error
+            }.getOrNull()
+            if (!parsedError.isNullOrBlank()) {
+                error(parsedError)
+            }
+            if (err.statusCode == 404) {
+                null
+            } else {
+                throw err
+            }
+        } catch (err: HttpRequestException) {
+            throw err
+        }
+
+        if (edgeRes != null) {
+            if (!edgeRes.ok) {
+                error(edgeRes.error ?: "Gagal membuat akun. Coba username lain.")
+            }
+            supabase.auth.signInWith(Email) {
+                this.email = usernameToSyntheticEmail(clean)
+                this.password = password
+            }
+            avatarSignedUrlCache.clear()
+            prefs.updateAvatar(localPath = null, remotePath = null)
+            deleteLegacyAvatarFile()
+            prefs.updateDisplayName(cleanName)
+            prefs.updateUsername(clean)
+            prefs.setGuestMode(false)
             syncAll()
-            "Akun berhasil dibuat."
+            SignUpOutcome(
+                message = "Akun berhasil dibuat.",
+                recoveryCode = if (edgeRes.recoveryStored) recoveryCode else null,
+            )
         } else {
-            "Akun dibuat. Cek email Anda untuk verifikasi sebelum masuk."
+            // Fallback only if auth-username Edge Function is not deployed (HTTP 404).
+            val syntheticEmail = usernameToSyntheticEmail(clean)
+            supabase.auth.signUpWith(Email) {
+                this.email = syntheticEmail
+                this.password = password
+                data = buildJsonObject {
+                    put("display_name", cleanName)
+                    put("username", clean)
+                }
+            }
+            avatarSignedUrlCache.clear()
+            prefs.updateAvatar(localPath = null, remotePath = null)
+            deleteLegacyAvatarFile()
+            prefs.updateDisplayName(cleanName)
+            prefs.updateUsername(clean)
+            prefs.setGuestMode(false)
+            if (currentUserId() != null) {
+                syncAll()
+                SignUpOutcome(message = "Akun berhasil dibuat.")
+            } else {
+                SignUpOutcome(message = "Akun terdaftar. Silakan masuk setelah admin menonaktifkan verifikasi email.")
+            }
         }
+    }
+
+    suspend fun changePasswordWithOld(
+        username: String,
+        oldPassword: String,
+        newPassword: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val clean = username.trim().lowercase()
+            require(USERNAME_REGEX.matches(clean)) {
+                "Username hanya boleh huruf, angka, titik, atau garis bawah (3 sampai 24 karakter)."
+            }
+            require(oldPassword.isNotEmpty()) { "Password lama wajib diisi." }
+            require(newPassword.length in 6..72) { "Password baru harus 6 sampai 72 karakter." }
+            require(oldPassword != newPassword) { "Password baru harus berbeda dari password lama." }
+
+            val email = usernameToSyntheticEmail(clean)
+            supabase.auth.signInWith(Email) {
+                this.email = email
+                this.password = oldPassword
+            }
+            supabase.auth.updateUser {
+                this.password = newPassword
+            }
+            runCatching { supabase.auth.signOut() }
+            "Password berhasil diubah. Silakan masuk dengan password baru."
+        }
+    }
+
+    suspend fun changePasswordLoggedIn(
+        currentPassword: String,
+        newPassword: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val email = currentUserEmail() ?: error("Sesi akun tidak ditemukan.")
+            require(currentPassword.isNotEmpty()) { "Password saat ini wajib diisi." }
+            require(newPassword.length in 6..72) { "Password baru harus 6 sampai 72 karakter." }
+            require(currentPassword != newPassword) { "Password baru harus berbeda dari password saat ini." }
+
+            supabase.auth.signInWith(Email) {
+                this.email = email
+                this.password = currentPassword
+            }
+            supabase.auth.updateUser {
+                this.password = newPassword
+            }
+            "Password berhasil diperbarui."
+        }
+    }
+
+    suspend fun resetPasswordWithRecoveryCode(
+        username: String,
+        recoveryCode: String,
+        newPassword: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val clean = username.trim().lowercase()
+            val normalizedCode = SecurityUtils.normalizeRecoveryCode(recoveryCode)
+            require(USERNAME_REGEX.matches(clean)) {
+                "Username hanya boleh huruf, angka, titik, atau garis bawah (3 sampai 24 karakter)."
+            }
+            require(SecurityUtils.isValidRecoveryCodeFormat(normalizedCode)) {
+                "Format kode pemulihan tidak valid (contoh: SKK-XXXX-XXXX-XXXX)."
+            }
+            require(newPassword.length in 6..72) { "Password baru harus 6 sampai 72 karakter." }
+
+            val payload = buildJsonObject {
+                put("action", "reset_password")
+                put("username", clean)
+                put("recovery_code", normalizedCode)
+                put("new_password", newPassword)
+            }
+            val edgeRes = try {
+                val response = supabase.functions.invoke(
+                    function = "auth-username",
+                    body = payload,
+                    headers = Headers.build {
+                        append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    },
+                )
+                json.decodeFromString(AuthUsernameResponse.serializer(), response.bodyAsText())
+            } catch (err: RestException) {
+                val parsedError = runCatching {
+                    json.decodeFromString(AuthUsernameResponse.serializer(), err.error).error
+                }.getOrNull() ?: runCatching {
+                    val rawBody = err.response.bodyAsText()
+                    json.decodeFromString(AuthUsernameResponse.serializer(), rawBody).error
+                }.getOrNull()
+                if (!parsedError.isNullOrBlank()) {
+                    error(parsedError)
+                }
+                error("Fitur reset password belum aktif di server.")
+            }
+            if (!edgeRes.ok) {
+                error(edgeRes.error ?: "Username atau kode pemulihan tidak valid.")
+            }
+            edgeRes.message ?: "Password berhasil diatur ulang. Silakan masuk dengan password baru."
+        }
+    }
+
+    suspend fun hasRecoveryCode(): Boolean = withContext(Dispatchers.IO) {
+        if (currentUserId() == null) return@withContext false
+        runCatching {
+            supabase.postgrest.rpc("has_my_recovery_code").decodeAs<Boolean>()
+        }.getOrDefault(false)
+    }
+
+    suspend fun generateAndSaveRecoveryCode(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (currentUserId() == null) error("Masuk ke akun terlebih dahulu.")
+            val code = SecurityUtils.generateRecoveryCode()
+            val hash = SecurityUtils.sha256Hex(SecurityUtils.normalizeRecoveryCode(code))
+            try {
+                supabase.postgrest.rpc(
+                    function = "set_my_recovery_code",
+                    parameters = buildJsonObject { put("p_hash", hash) },
+                )
+            } catch (err: RestException) {
+                val msg = err.message.orEmpty().lowercase()
+                if (err.statusCode == 404 || msg.contains("could not find")) {
+                    error("Pembaruan server belum diterapkan. Fitur kode pemulihan belum aktif.")
+                }
+                throw err
+            }
+            code
+        }
+    }
+
+    private fun deleteLegacyAvatarFile() {
+        runCatching {
+            val legacy = File(File(context.filesDir, "avatars"), "avatar_user.jpg")
+            if (legacy.exists()) legacy.delete()
+        }
+    }
+
+    suspend fun saveAvatarFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val uid = currentUserId()
+            val fileKey = uid ?: "guest"
+            val outFile = File(dir, "avatar_$fileKey.jpg")
+            deleteLegacyAvatarFile()
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            val maxDim = 512
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: error("Gagal membaca gambar profil.")
+
+            val baos = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+            val bytes = baos.toByteArray()
+            FileOutputStream(outFile).use { it.write(bytes) }
+            bitmap.recycle()
+
+            var remotePath: String? = null
+            if (uid != null) {
+                val path = "$uid/avatar.jpg"
+                val uploaded = runCatching {
+                    supabase.storage.from("avatars").upload(path = path, data = bytes) { upsert = true }
+                    path
+                }.getOrNull()
+                remotePath = uploaded
+                if (uploaded != null) {
+                    pushProfileIfLoggedIn(overrideAvatarPath = uploaded)
+                }
+            }
+            avatarSignedUrlCache.clear()
+            prefs.updateAvatar(localPath = outFile.absolutePath, remotePath = remotePath)
+            outFile.absolutePath
+        }
+    }
+
+    suspend fun resetAvatar() = withContext(Dispatchers.IO) {
+        val current = prefs.getCurrent()
+        current.avatarLocalPath?.let { path ->
+            runCatching { File(path).takeIf { it.exists() }?.delete() }
+        }
+        val uid = currentUserId()
+        if (uid != null && current.avatarRemotePath != null) {
+            runCatching { supabase.storage.from("avatars").delete(current.avatarRemotePath) }
+        }
+        avatarSignedUrlCache.clear()
+        prefs.updateAvatar(localPath = null, remotePath = null)
+        pushProfileIfLoggedIn(overrideAvatarPath = "")
+    }
+
+    suspend fun getAvatarSignedUrl(remotePath: String): String? {
+        val now = System.currentTimeMillis()
+        avatarSignedUrlCache[remotePath]?.let { (url, expiresAt) ->
+            if (now < expiresAt) return url
+        }
+        val signed = runCatching {
+            supabase.storage.from("avatars").createSignedUrl(remotePath, expiresIn = 1.hours)
+        }.getOrNull() ?: return null
+        avatarSignedUrlCache[remotePath] = signed to (now + AVATAR_CACHE_TTL_MS)
+        return signed
     }
 
     suspend fun continueAsGuest() {
@@ -116,7 +438,9 @@ class SakuKuRepository(
 
     suspend fun signOut() {
         runCatching { supabase.auth.signOut() }
-        prefs.setGuestMode(false)
+        avatarSignedUrlCache.clear()
+        deleteLegacyAvatarFile()
+        prefs.clearAccountSession()
         WidgetUpdater.refresh(context)
     }
 
@@ -134,13 +458,40 @@ class SakuKuRepository(
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
+        lastLocalThemeWriteMs = System.currentTimeMillis()
         prefs.setDarkMode(enabled)
-        pushProfileIfLoggedIn()
+        withContext(Dispatchers.IO) {
+            val uid = currentUserId() ?: return@withContext
+            val ok = runCatching {
+                supabase.from("profiles").update({
+                    set("dark_mode", enabled)
+                }) {
+                    filter { eq("id", uid) }
+                }
+            }.onFailure {
+                Log.w("SakuKuProfile", "Failed to update dark_mode on server", it)
+            }.isSuccess
+            if (!ok) pushProfileIfLoggedIn()
+        }
     }
 
     suspend fun setHideBalance(hidden: Boolean) {
+        lastLocalPrivacyWriteMs = System.currentTimeMillis()
         prefs.setHideBalance(hidden)
-        pushProfileIfLoggedIn()
+        WidgetUpdater.refreshNow(context)
+        withContext(Dispatchers.IO) {
+            val uid = currentUserId() ?: return@withContext
+            val ok = runCatching {
+                supabase.from("profiles").update({
+                    set("hide_balance", hidden)
+                }) {
+                    filter { eq("id", uid) }
+                }
+            }.onFailure {
+                Log.w("SakuKuProfile", "Failed to update hide_balance on server", it)
+            }.isSuccess
+            if (!ok) pushProfileIfLoggedIn()
+        }
     }
 
     suspend fun setNotifReaderEnabled(enabled: Boolean) {
@@ -225,180 +576,207 @@ class SakuKuRepository(
 
     suspend fun syncAll(): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = currentUserId() ?: return@withContext Result.success(Unit)
-        runCatching {
-            // 1. Push pending local transactions & deletions
-            val pending = dao.getPendingSync()
-            for (tx in pending) {
-                if (tx.syncState == SyncState.PENDING_DELETE) {
-                    supabase.from("transactions").delete {
-                        filter {
-                            eq("id", tx.id)
-                            eq("user_id", uid)
-                        }
-                    }
-                    tx.receiptRemotePath?.let { path ->
-                        runCatching { supabase.storage.from("receipts").delete(path) }
-                    }
-                    dao.deleteHard(tx.id)
-                } else {
-                    var remoteReceipt = tx.receiptRemotePath
-                    if (remoteReceipt == null && tx.receiptLocalPath != null) {
-                        val file = File(tx.receiptLocalPath)
-                        if (file.exists()) {
-                            val storagePath = "$uid/${tx.id}.jpg"
-                            runCatching {
-                                supabase.storage.from("receipts").upload(
-                                    path = storagePath,
-                                    data = file.readBytes(),
-                                ) { upsert = true }
-                                remoteReceipt = storagePath
+        syncMutex.withLock {
+            runCatching {
+                // 1. Push pending local transactions & deletions
+                val pending = dao.getPendingSync()
+                for (tx in pending) {
+                    if (tx.syncState == SyncState.PENDING_DELETE) {
+                        supabase.from("transactions").delete {
+                            filter {
+                                eq("id", tx.id)
+                                eq("user_id", uid)
                             }
                         }
-                    }
-
-                    val dto = RemoteTransactionDto(
-                        id = tx.id,
-                        userId = uid,
-                        judul = tx.judul,
-                        nominal = tx.nominal,
-                        tipe = tx.tipe,
-                        kategori = tx.kategori,
-                        kantong = tx.kantong,
-                        tanggal = Instant.ofEpochMilli(tx.tanggalEpochMs).toString(),
-                        catatan = tx.catatan,
-                        isPrioritas = tx.isPrioritas,
-                        source = tx.source,
-                        receiptPath = remoteReceipt,
-                        notificationHash = tx.notificationHash,
-                    )
-                    supabase.from("transactions").upsert(dto)
-
-                    val localItems = dao.getItemsFor(tx.id)
-                    if (localItems.isNotEmpty()) {
-                        supabase.from("transaction_items").delete {
-                            filter { eq("transaction_id", tx.id) }
+                        tx.receiptRemotePath?.let { path ->
+                            runCatching { supabase.storage.from("receipts").delete(path) }
+                                .onFailure { Log.w("SakuKuSync", "Receipt delete failed path=$path", it) }
                         }
-                        val remoteItems = localItems.map { item ->
-                            RemoteTransactionItemDto(
-                                id = item.id,
-                                transactionId = tx.id,
-                                userId = uid,
-                                nama = item.nama,
-                                qty = item.qty,
-                                harga = item.harga,
-                                subtotal = item.subtotal,
-                            )
+                        dao.deleteHard(tx.id)
+                    } else {
+                        var remoteReceipt = tx.receiptRemotePath
+                        if (remoteReceipt == null && tx.receiptLocalPath != null) {
+                            val file = File(tx.receiptLocalPath)
+                            if (file.exists()) {
+                                val storagePath = "$uid/${tx.id}.jpg"
+                                runCatching {
+                                    supabase.storage.from("receipts").upload(
+                                        path = storagePath,
+                                        data = file.readBytes(),
+                                    ) { upsert = true }
+                                    remoteReceipt = storagePath
+                                }.onFailure {
+                                    Log.w("SakuKuSync", "Receipt upload failed tx=${tx.id}", it)
+                                }
+                            }
                         }
-                        supabase.from("transaction_items").upsert(remoteItems)
-                    }
 
-                    dao.upsert(
-                        tx.copy(
+                        val dto = RemoteTransactionDto(
+                            id = tx.id,
                             userId = uid,
-                            receiptRemotePath = remoteReceipt,
-                            syncState = SyncState.SYNCED,
-                            updatedAtEpochMs = System.currentTimeMillis(),
-                        ),
-                    )
+                            judul = tx.judul,
+                            nominal = tx.nominal,
+                            tipe = tx.tipe,
+                            kategori = tx.kategori,
+                            kantong = tx.kantong,
+                            tanggal = Instant.ofEpochMilli(tx.tanggalEpochMs).toString(),
+                            catatan = tx.catatan,
+                            isPrioritas = tx.isPrioritas,
+                            source = tx.source,
+                            receiptPath = remoteReceipt,
+                            notificationHash = tx.notificationHash,
+                        )
+                        supabase.from("transactions").upsert(dto)
+
+                        val localItems = dao.getItemsFor(tx.id)
+                        if (localItems.isNotEmpty()) {
+                            runCatching {
+                                supabase.from("transaction_items").delete {
+                                    filter {
+                                        eq("transaction_id", tx.id)
+                                        eq("user_id", uid)
+                                    }
+                                }
+                            }.onFailure {
+                                Log.w("SakuKuSync", "Clear old remote items failed tx=${tx.id}", it)
+                            }
+                            val remoteItems = localItems.map { item ->
+                                RemoteTransactionItemDto(
+                                    id = item.id,
+                                    transactionId = tx.id,
+                                    userId = uid,
+                                    nama = item.nama.take(80),
+                                    qty = if (item.qty.isFinite() && item.qty > 0.0) item.qty else 1.0,
+                                    harga = item.harga.coerceAtLeast(0L),
+                                    subtotal = item.subtotal.coerceAtLeast(0L),
+                                )
+                            }
+                            runCatching {
+                                supabase.from("transaction_items").upsert(remoteItems)
+                            }.onFailure {
+                                Log.w("SakuKuSync", "Remote items upsert failed tx=${tx.id}", it)
+                            }
+                        }
+
+                        dao.upsert(
+                            tx.copy(
+                                userId = uid,
+                                receiptRemotePath = remoteReceipt,
+                                syncState = SyncState.SYNCED,
+                                updatedAtEpochMs = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
                 }
-            }
 
-            // 2. Pull remote profile
-            val remoteProfiles = runCatching {
-                supabase.from("profiles").select {
-                    filter { eq("id", uid) }
-                }.decodeList<RemoteProfileDto>()
-            }.getOrDefault(emptyList())
-            val rp = remoteProfiles.firstOrNull()
-            if (rp != null) {
-                prefs.applyRemoteProfile(
-                    displayName = rp.displayName,
-                    defaultKantong = rp.defaultKantong,
-                    batasPengeluaran = rp.batasPengeluaran,
-                    darkMode = rp.darkMode,
-                    hideBalance = rp.hideBalance,
-                    notifReaderEnabled = rp.notifReaderEnabled,
-                )
-            } else {
-                pushProfileIfLoggedIn()
-            }
+                // 2. Pull remote profile
+                val remoteProfiles = runCatching {
+                    supabase.from("profiles").select {
+                        filter { eq("id", uid) }
+                    }.decodeList<RemoteProfileDto>()
+                }.getOrDefault(emptyList())
+                val rp = remoteProfiles.firstOrNull()
+                if (rp != null) {
+                    val localPrefs = prefs.getCurrent()
+                    val now = System.currentTimeMillis()
+                    val keepLocalDark = (now - lastLocalThemeWriteMs) < 8_000L
+                    val keepLocalHide = (now - lastLocalPrivacyWriteMs) < 8_000L
+                    prefs.applyRemoteProfile(
+                        displayName = rp.displayName,
+                        username = rp.username.orEmpty(),
+                        avatarPath = rp.avatarPath,
+                        defaultKantong = rp.defaultKantong,
+                        batasPengeluaran = rp.batasPengeluaran,
+                        darkMode = if (keepLocalDark) localPrefs.darkMode else rp.darkMode,
+                        hideBalance = if (keepLocalHide) localPrefs.hideBalance else rp.hideBalance,
+                        notifReaderEnabled = rp.notifReaderEnabled,
+                    )
+                } else {
+                    pushProfileIfLoggedIn()
+                }
 
-            // 3. Pull remote transactions & items
-            val remoteTxs = supabase.from("transactions").select {
-                filter { eq("user_id", uid) }
-            }.decodeList<RemoteTransactionDto>()
-
-            val keepIds = remoteTxs.map { it.id }
-            val existingLocal = dao.getAllVisible().associateBy { it.id }
-
-            val entities = remoteTxs.map { r ->
-                val epoch = runCatching { Instant.parse(r.tanggal).toEpochMilli() }
-                    .getOrDefault(System.currentTimeMillis())
-                val oldLocal = existingLocal[r.id]
-                TransactionEntity(
-                    id = r.id,
-                    userId = r.userId,
-                    judul = r.judul,
-                    nominal = r.nominal,
-                    tipe = r.tipe,
-                    kategori = r.kategori,
-                    kantong = r.kantong,
-                    tanggalEpochMs = epoch,
-                    catatan = r.catatan,
-                    isPrioritas = r.isPrioritas,
-                    source = r.source,
-                    receiptLocalPath = oldLocal?.receiptLocalPath,
-                    receiptRemotePath = r.receiptPath,
-                    notificationHash = r.notificationHash,
-                    syncState = SyncState.SYNCED,
-                    updatedAtEpochMs = System.currentTimeMillis(),
-                )
-            }
-
-            if (keepIds.isEmpty()) {
-                dao.deleteAllSynced()
-            } else {
-                dao.upsertAll(entities)
-                dao.deleteSyncedNotIn(keepIds)
-            }
-
-            val remoteItems = runCatching {
-                supabase.from("transaction_items").select {
+                // 3. Pull remote transactions & items
+                val remoteTxs = supabase.from("transactions").select {
                     filter { eq("user_id", uid) }
-                }.decodeList<RemoteTransactionItemDto>()
-            }.getOrDefault(emptyList())
+                }.decodeList<RemoteTransactionDto>()
 
-            remoteItems.groupBy { it.transactionId }.forEach { (txId, items) ->
-                if (existingLocal.containsKey(txId) || txId in keepIds) {
-                    dao.deleteItemsFor(txId)
-                    dao.insertItems(
-                        items.map {
-                            TransactionItemEntity(
-                                id = it.id,
-                                transactionId = it.transactionId,
-                                nama = it.nama,
-                                qty = it.qty,
-                                harga = it.harga,
-                                subtotal = it.subtotal,
-                            )
-                        },
+                val keepIds = remoteTxs.map { it.id }
+                val existingLocal = dao.getAllVisible().associateBy { it.id }
+
+                val entities = remoteTxs.map { r ->
+                    val epoch = runCatching { Instant.parse(r.tanggal).toEpochMilli() }
+                        .getOrDefault(System.currentTimeMillis())
+                    val oldLocal = existingLocal[r.id]
+                    TransactionEntity(
+                        id = r.id,
+                        userId = r.userId,
+                        judul = r.judul,
+                        nominal = r.nominal,
+                        tipe = r.tipe,
+                        kategori = r.kategori,
+                        kantong = r.kantong,
+                        tanggalEpochMs = epoch,
+                        catatan = r.catatan,
+                        isPrioritas = r.isPrioritas,
+                        source = r.source,
+                        receiptLocalPath = oldLocal?.receiptLocalPath,
+                        receiptRemotePath = r.receiptPath,
+                        notificationHash = r.notificationHash,
+                        syncState = SyncState.SYNCED,
+                        updatedAtEpochMs = System.currentTimeMillis(),
                     )
                 }
-            }
 
-            prefs.setLastSyncMs(System.currentTimeMillis())
-            WidgetUpdater.refresh(context)
+                if (keepIds.isEmpty()) {
+                    dao.deleteAllSynced()
+                } else {
+                    dao.upsertAll(entities)
+                    dao.deleteSyncedNotIn(keepIds)
+                }
+
+                val remoteItems = runCatching {
+                    supabase.from("transaction_items").select {
+                        filter { eq("user_id", uid) }
+                    }.decodeList<RemoteTransactionItemDto>()
+                }.getOrDefault(emptyList())
+
+                remoteItems.groupBy { it.transactionId }.forEach { (txId, items) ->
+                    if (existingLocal.containsKey(txId) || txId in keepIds) {
+                        dao.deleteItemsFor(txId)
+                        dao.insertItems(
+                            items.map {
+                                TransactionItemEntity(
+                                    id = it.id,
+                                    transactionId = it.transactionId,
+                                    nama = it.nama,
+                                    qty = it.qty,
+                                    harga = it.harga,
+                                    subtotal = it.subtotal,
+                                )
+                            },
+                        )
+                    }
+                }
+
+                prefs.setLastSyncMs(System.currentTimeMillis())
+                WidgetUpdater.refresh(context)
+            }.onFailure { err ->
+                Log.w("SakuKuSync", "syncAll failed", err)
+            }
         }
     }
 
-    private suspend fun pushProfileIfLoggedIn() {
+    private suspend fun pushProfileIfLoggedIn(overrideAvatarPath: String? = null) {
         val uid = currentUserId() ?: return
         val p = prefs.getCurrent()
+        val avatarValue = overrideAvatarPath ?: p.avatarRemotePath
         runCatching {
             supabase.from("profiles").upsert(
                 RemoteProfileDto(
                     id = uid,
                     displayName = p.displayName,
+                    username = p.username.takeIf { it.isNotBlank() },
+                    avatarPath = avatarValue?.takeIf { it.isNotBlank() },
                     defaultKantong = p.defaultKantong,
                     batasPengeluaran = p.batasPengeluaran,
                     darkMode = p.darkMode,
@@ -406,6 +784,8 @@ class SakuKuRepository(
                     notifReaderEnabled = p.notifReaderEnabled,
                 ),
             )
+        }.onFailure {
+            Log.w("SakuKuProfile", "Failed to upsert profile", it)
         }
     }
 
@@ -413,25 +793,87 @@ class SakuKuRepository(
         val dir = File(context.filesDir, "receipts").apply { mkdirs() }
         val outFile = File(dir, "rcpt_${System.currentTimeMillis()}.jpg")
 
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(sourceUri)?.use {
             BitmapFactory.decodeStream(it, null, bounds)
         }
-        val maxDim = 1280
+        // Keep full crisp width on tall digital receipts (e.g. 1080x3000 Alfamart screenshots)
+        val maxWidth = 1440
+        val maxHeight = 4096
         var sample = 1
-        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+        while (bounds.outWidth / sample > maxWidth || bounds.outHeight / sample > maxHeight) {
             sample *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = context.contentResolver.openInputStream(sourceUri)?.use {
+        val decoded = context.contentResolver.openInputStream(sourceUri)?.use {
             BitmapFactory.decodeStream(it, null, opts)
         } ?: error("Gagal membaca gambar struk.")
 
+        val rotated = applyExifOrientation(decoded, orientation)
+
         val baos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+        rotated.compress(Bitmap.CompressFormat.JPEG, 82, baos)
         FileOutputStream(outFile).use { it.write(baos.toByteArray()) }
-        bitmap.recycle()
+        if (rotated !== decoded) decoded.recycle()
+        rotated.recycle()
         outFile
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
+
+    private fun sanitizeReceiptNote(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return "Hasil scan struk"
+        val low = trimmed.lowercase()
+        return if (low.contains("mode fallback") || low.contains("fallback lokal") || low.contains("fallback")) {
+            "Hasil scan struk"
+        } else {
+            trimmed
+        }
+    }
+
+    private fun sanitizeServerWarning(warning: String?): String? {
+        if (warning.isNullOrBlank()) return null
+        val low = warning.lowercase()
+        val isInternal = low.contains("gemini_api_key") ||
+            low.contains("supabase secret") ||
+            low.contains("supabase") ||
+            low.contains("fallback") ||
+            low.contains("http ") ||
+            low.contains("exception") ||
+            low.contains("parser lokal") ||
+            low.contains("api key")
+        return if (isInternal) null else warning
     }
 
     suspend fun parseReceiptSmart(
@@ -440,6 +882,7 @@ class SakuKuRepository(
     ): ReceiptParseOutcome = withContext(Dispatchers.IO) {
         val defaultKantong = prefs.getCurrent().defaultKantong
         val localFallback = ReceiptTextParser.parse(ocrText, defaultKantong)
+        val localLooksLikeReceipt = ReceiptTextParser.isLikelyReceipt(ocrText, localFallback)
 
         if (currentUserId() == null) {
             return@withContext ReceiptParseOutcome(
@@ -447,6 +890,7 @@ class SakuKuRepository(
                 warning = null,
                 receipt = localFallback,
                 savedLocalPath = imageFile?.absolutePath,
+                isLikelyReceipt = localLooksLikeReceipt,
             )
         }
 
@@ -454,15 +898,15 @@ class SakuKuRepository(
             val base64 = imageFile?.takeIf { it.exists() && it.length() <= 3_500_000L }?.let {
                 Base64.encodeToString(it.readBytes(), Base64.NO_WRAP)
             } ?: ""
-            val req = ParseReceiptRequest(
-                imageBase64 = base64,
-                mimeType = "image/jpeg",
-                ocrText = ocrText,
-                defaultKantong = defaultKantong,
-            )
+            val payload = buildJsonObject {
+                put("image_base64", base64)
+                put("mime_type", "image/jpeg")
+                put("ocr_text", ocrText)
+                put("default_kantong", defaultKantong)
+            }
             val response = supabase.functions.invoke(
                 function = "parse-receipt",
-                body = json.encodeToString(ParseReceiptRequest.serializer(), req),
+                body = payload,
                 headers = Headers.build {
                     append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                 },
@@ -471,40 +915,55 @@ class SakuKuRepository(
         }.getOrNull()
 
         val parsed = remoteResult?.receipt
-        if (parsed != null && (parsed.nominal > 0L || localFallback.nominal == 0L)) {
+        val isRealGemini = remoteResult?.mode.equals("gemini", ignoreCase = true)
+        if (isRealGemini && parsed != null && parsed.nominal > 0L) {
             ReceiptParseOutcome(
-                mode = remoteResult.mode,
-                warning = remoteResult.warning,
-                receipt = parsed,
+                mode = "gemini",
+                warning = sanitizeServerWarning(remoteResult.warning),
+                receipt = parsed.copy(
+                    judul = parsed.judul.ifBlank { localFallback.judul },
+                    kategori = if (parsed.kategori == "Belanja" && localFallback.kategori != "Lainnya") {
+                        localFallback.kategori
+                    } else {
+                        parsed.kategori
+                    },
+                    catatan = sanitizeReceiptNote(parsed.catatan),
+                    items = if (parsed.items.isNotEmpty()) parsed.items else localFallback.items,
+                ),
                 savedLocalPath = imageFile?.absolutePath,
+                isLikelyReceipt = true,
             )
         } else {
             ReceiptParseOutcome(
-                mode = "fallback",
+                mode = "local",
                 warning = null,
-                receipt = localFallback,
+                receipt = localFallback.copy(catatan = sanitizeReceiptNote(localFallback.catatan)),
                 savedLocalPath = imageFile?.absolutePath,
+                isLikelyReceipt = localLooksLikeReceipt,
             )
         }
     }
 
     suspend fun parseVoiceSmart(transcript: String): VoiceParseOutcome = withContext(Dispatchers.IO) {
         val defaultKantong = prefs.getCurrent().defaultKantong
-        val localFallback = VoiceTextParser.parse(transcript, defaultKantong)
+        val localFeedback = VoiceTextParser.parseWithFeedback(transcript, defaultKantong)
 
         if (currentUserId() == null) {
             return@withContext VoiceParseOutcome(
                 mode = "local",
-                warning = null,
-                transactions = localFallback,
+                warning = localFeedback.warning,
+                transactions = localFeedback.transactions,
             )
         }
 
         val remoteResult = runCatching {
-            val req = ParseVoiceRequest(transcript = transcript, defaultKantong = defaultKantong)
+            val payload = buildJsonObject {
+                put("transcript", transcript)
+                put("default_kantong", defaultKantong)
+            }
             val response = supabase.functions.invoke(
                 function = "parse-voice",
-                body = json.encodeToString(ParseVoiceRequest.serializer(), req),
+                body = payload,
                 headers = Headers.build {
                     append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                 },
@@ -516,37 +975,57 @@ class SakuKuRepository(
         if (!txs.isNullOrEmpty()) {
             VoiceParseOutcome(
                 mode = remoteResult.mode,
-                warning = remoteResult.warning,
+                warning = null,
                 transactions = txs,
             )
         } else {
             VoiceParseOutcome(
                 mode = "fallback",
-                warning = null,
-                transactions = localFallback,
+                warning = localFeedback.warning,
+                transactions = localFeedback.transactions,
             )
         }
     }
 
     companion object {
+        val USERNAME_REGEX = Regex("^[a-z0-9._]{3,24}$")
+        private const val AVATAR_CACHE_TTL_MS = 50L * 60L * 1000L
+
         fun friendlyErrorMessage(
             error: Throwable,
             fallback: String = "Terjadi kendala. Silakan coba beberapa saat lagi.",
         ): String {
             val raw = error.message.orEmpty().lowercase()
             return when {
+                raw.contains("username hanya boleh") ||
+                    raw.contains("username sudah dipakai") ||
+                    raw.contains("username atau kode pemulihan") ||
+                    raw.contains("format kode pemulihan") ||
+                    raw.contains("gagal membuat akun") ||
+                    raw.contains("gagal memperbarui password") ||
+                    raw.contains("fitur reset password belum aktif") ||
+                    raw.contains("pembaruan server belum diterapkan") ||
+                    raw.contains("password harus") ||
+                    raw.contains("password baru harus") ||
+                    raw.contains("password lama wajib") ||
+                    raw.contains("password saat ini wajib") ||
+                    raw.contains("sesi akun tidak ditemukan") ||
+                    raw.contains("gangguan pada server") ->
+                    error.message.orEmpty()
+                raw.contains("new password should be different") ->
+                    "Password baru harus berbeda dari password sebelumnya."
+                raw.contains("email_address_invalid") || raw.contains("is invalid") ->
+                    "Pendaftaran username belum terhubung ke server. Coba lagi sebentar."
                 raw.contains("over_email_send_rate_limit") || raw.contains("rate limit") || raw.contains("too many requests") ->
                     "Terlalu banyak percobaan. Coba lagi beberapa menit lagi."
                 raw.contains("invalid login credentials") || raw.contains("invalid_credentials") ->
-                    "Email atau password salah. Periksa kembali lalu coba lagi."
+                    "Username atau password salah. Periksa kembali lalu coba lagi."
                 raw.contains("email not confirmed") || raw.contains("email_not_confirmed") ->
-                    "Email belum diverifikasi. Cek kotak masuk atau folder spam Anda."
-                raw.contains("already registered") || raw.contains("user_already_exists") || raw.contains("email_exists") ->
-                    "Email ini sudah terdaftar. Silakan masuk dengan akun Anda."
-                raw.contains("weak_password") || (raw.contains("password") && (raw.contains("least 6") || raw.contains("short"))) ->
-                    "Password minimal 6 karakter."
-                raw.contains("invalid email") || raw.contains("unable to validate email") ->
-                    "Format email belum valid. Periksa kembali."
+                    "Akun belum aktif. Silakan daftar ulang menggunakan username."
+                raw.contains("already registered") || raw.contains("user_already_exists") || raw.contains("email_exists") || raw.contains("already exists") ->
+                    "Username ini sudah digunakan. Silakan pilih username lain."
+                raw.contains("weak_password") || (raw.contains("password") && (raw.contains("least 6") || raw.contains("short") || raw.contains("6 sampai"))) ->
+                    "Password harus 6 sampai 72 karakter."
                 raw.contains("unknownhost") || raw.contains("failed to connect") || raw.contains("timeout") || raw.contains("network") || raw.contains("unable to resolve") ->
                     "Koneksi internet bermasalah. Periksa jaringan lalu coba lagi."
                 else -> fallback

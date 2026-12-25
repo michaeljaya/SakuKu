@@ -28,25 +28,43 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Cottage
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MedicalServices
+import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.LunchDining
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallet
+import com.txttitle.sakuku.materialglass.glass.GlassBackdrop
+import com.txttitle.sakuku.materialglass.glass.LiquidAlert
+import com.txttitle.sakuku.materialglass.glass.LiquidSheet
+import com.txttitle.sakuku.materialglass.ui.GlassSegmented
+import com.txttitle.sakuku.materialglass.ui.SmoothShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,18 +118,40 @@ import com.txttitle.sakuku.ui.theme.PineSubtleDark
 import com.txttitle.sakuku.ui.theme.PineSubtleLight
 import com.txttitle.sakuku.ui.theme.SakuKuRadius
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
-import dev.chrisbanes.haze.HazeState
+import com.txttitle.sakuku.ui.theme.ThemeTransitionSpec
 
-fun categoryIcon(kategori: String): ImageVector = when (kategori) {
-    "Makan & Minum" -> Icons.Rounded.Restaurant
-    "Transportasi" -> Icons.Rounded.DirectionsCar
-    "Tagihan" -> Icons.AutoMirrored.Rounded.ReceiptLong
-    "Belanja" -> Icons.Rounded.ShoppingBag
-    "Kesehatan" -> Icons.Rounded.MedicalServices
-    "Gaji" -> Icons.Rounded.Payments
-    "Bonus" -> Icons.Rounded.CardGiftcard
-    else -> Icons.Rounded.Category
+data class CategoryVisual(
+    val icon: ImageVector,
+    val bgLight: Color,
+    val fgLight: Color,
+    val bgDark: Color,
+    val fgDark: Color,
+)
+
+fun categoryVisual(kategori: String): CategoryVisual = when (kategori) {
+    "Makan & Minum" -> CategoryVisual(Icons.Rounded.LunchDining, Color(0xFFFFF1E6), Color(0xFFC2410C), Color(0xFF2B1A11), Color(0xFFFDBA74))
+    "Transportasi" -> CategoryVisual(Icons.Rounded.DirectionsCar, Color(0xFFE0F2FE), Color(0xFF0369A1), Color(0xFF0E2332), Color(0xFF7DD3FC))
+    "Tagihan" -> CategoryVisual(Icons.Rounded.Bolt, Color(0xFFFEF3C7), Color(0xFFB45309), Color(0xFF29200F), Color(0xFFFCD34D))
+    "Belanja" -> CategoryVisual(Icons.Rounded.ShoppingBag, Color(0xFFEDE9FE), Color(0xFF6D28D9), Color(0xFF211932), Color(0xFFC4B5FD))
+    "Kesehatan" -> CategoryVisual(Icons.Rounded.HealthAndSafety, Color(0xFFFFE4E6), Color(0xFFBE123C), Color(0xFF2B141B), Color(0xFFFDA4AF))
+    "Pendidikan" -> CategoryVisual(Icons.AutoMirrored.Rounded.MenuBook, Color(0xFFDBEAFE), Color(0xFF1D4ED8), Color(0xFF111F36), Color(0xFF93C5FD))
+    "Hiburan" -> CategoryVisual(Icons.Rounded.ConfirmationNumber, Color(0xFFFCE7F3), Color(0xFFBE185D), Color(0xFF2B1322), Color(0xFFF9A8D4))
+    "Donasi & Sosial" -> CategoryVisual(Icons.Rounded.Favorite, Color(0xFFFFE4E6), Color(0xFFBE123C), Color(0xFF2B141A), Color(0xFFFDA4AF))
+    "Cicilan & Utang" -> CategoryVisual(Icons.Rounded.CreditCard, Color(0xFFFEF3C7), Color(0xFF92400E), Color(0xFF261E0F), Color(0xFFFCD34D))
+    "Perawatan" -> CategoryVisual(Icons.Rounded.Spa, Color(0xFFCCFBF1), Color(0xFF0F766E), Color(0xFF102826), Color(0xFF5EEAD4))
+    "Rumah Tangga" -> CategoryVisual(Icons.Rounded.Cottage, Color(0xFFE6F0EB), Color(0xFF0B4635), Color(0xFF132620), Color(0xFF6EE7B7))
+    "Transfer" -> CategoryVisual(Icons.Rounded.SyncAlt, Color(0xFFE0F2FE), Color(0xFF0369A1), Color(0xFF0E2332), Color(0xFF7DD3FC))
+    "Gaji" -> CategoryVisual(Icons.Rounded.AccountBalanceWallet, Color(0xFFDCFCE7), Color(0xFF15803D), Color(0xFF10261A), Color(0xFF86EFAC))
+    "Bonus" -> CategoryVisual(Icons.Rounded.CardGiftcard, Color(0xFFD1FAE5), Color(0xFF047857), Color(0xFF102620), Color(0xFF6EE7B7))
+    "Bisnis & Usaha" -> CategoryVisual(Icons.Rounded.Storefront, Color(0xFFE6F0EB), Color(0xFF0B4635), Color(0xFF132620), Color(0xFF6EE7B7))
+    "Freelance" -> CategoryVisual(Icons.Rounded.LaptopMac, Color(0xFFCFFAFE), Color(0xFF0E7490), Color(0xFF0E252C), Color(0xFF67E8F9))
+    "Investasi" -> CategoryVisual(Icons.AutoMirrored.Rounded.TrendingUp, Color(0xFFDCFCE7), Color(0xFF15803D), Color(0xFF10261A), Color(0xFF86EFAC))
+    "Hadiah & Transfer" -> CategoryVisual(Icons.Rounded.Savings, Color(0xFFCCFBF1), Color(0xFF0F766E), Color(0xFF102826), Color(0xFF5EEAD4))
+    "Refund & Cashback" -> CategoryVisual(Icons.Rounded.CurrencyExchange, Color(0xFFCFFAFE), Color(0xFF0E7490), Color(0xFF0E252C), Color(0xFF67E8F9))
+    else -> CategoryVisual(Icons.Rounded.GridView, Color(0xFFEEF2F0), Color(0xFF3F4D46), Color(0xFF1E2522), Color(0xFFCBD5CF))
 }
+
+fun categoryIcon(kategori: String): ImageVector = categoryVisual(kategori).icon
 
 fun sourceLabel(source: String): String? = when (source) {
     TxSource.OCR -> "Struk"
@@ -135,20 +175,30 @@ fun CategoryIconBox(
     size: Dp = 44.dp,
 ) {
     val ext = LocalSakuKuColors.current
-    val bg = if (ext.isDark) PineSubtleDark else PineSubtleLight
-    val tint = if (ext.isDark) MaterialTheme.colorScheme.primary else PinePrimary
+    val vis = categoryVisual(kategori)
+    val bg by animateColorAsState(
+        targetValue = if (ext.isDark) vis.bgDark else vis.bgLight,
+        animationSpec = ThemeTransitionSpec,
+        label = "catIconBg",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (ext.isDark) vis.fgDark else vis.fgLight,
+        animationSpec = ThemeTransitionSpec,
+        label = "catIconTint",
+    )
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(SakuKuRadius.Lg))
-            .background(bg),
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(0.6.dp, tint.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = categoryIcon(kategori),
+            imageVector = vis.icon,
             contentDescription = kategori,
             tint = tint,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(21.dp),
         )
     }
 }
@@ -160,36 +210,31 @@ fun SakuKuCard(
     content: @Composable () -> Unit,
 ) {
     val ext = LocalSakuKuColors.current
-    val shape = RoundedCornerShape(cornerRadius)
-    val cardColor = if (ext.isDark) Color(0xFF141F1A) else Color.White
-    val borderBrush = if (ext.isDark) {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.08f), Color.Transparent, Color.Black.copy(alpha = 0.24f)),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.90f), Color.Black.copy(alpha = 0.025f), Color.Black.copy(alpha = 0.055f)),
-        )
-    }
+    val shape = SmoothShape(cornerRadius)
+    val cardColor = MaterialTheme.colorScheme.surface
+    val borderBrush = Brush.verticalGradient(
+        listOf(ext.cardBorderTop, ext.cardBorderBottom),
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (ext.isDark) 6.dp else 5.dp,
+                elevation = 5.dp,
                 shape = shape,
-                ambientColor = if (ext.isDark) Color.Black.copy(alpha = 0.50f) else PineDeep.copy(alpha = 0.07f),
-                spotColor = if (ext.isDark) Color.Black.copy(alpha = 0.50f) else PineDeep.copy(alpha = 0.08f),
+                ambientColor = ext.shadowColor,
+                spotColor = ext.shadowColor,
             )
             .clip(shape)
             .background(cardColor)
-            .border(width = 0.6.dp, brush = borderBrush, shape = shape),
+            .border(width = 0.85.dp, brush = borderBrush, shape = shape),
     ) {
         content()
     }
 }
 
 /**
- * Spring-animated sliding segmented control with centered typography and zero touch overlay.
+ * Powered by material-glass GlassSegmented: lifting press-lens droplet on hold/drag
+ * while keeping SakuKu's Pine, Lime, Income, and Expense semantic colors.
  */
 @Composable
 fun SlidingSegmentedControl(
@@ -201,93 +246,15 @@ fun SlidingSegmentedControl(
     activeTextColor: ((Int) -> Color)? = null,
     height: Dp = 44.dp,
 ) {
-    val ext = LocalSakuKuColors.current
-    val resolvedBg: (Int) -> Color = activeBgColor ?: { if (ext.isDark) PinePrimary else Color.White }
-    val resolvedText: (Int) -> Color = activeTextColor ?: { if (ext.isDark) LimeAccent else PinePrimary }
-    val trackShape = RoundedCornerShape(14.dp)
-    val pillShape = RoundedCornerShape(11.dp)
-    val trackBg = if (ext.isDark) Color(0xFF19241F) else Color(0xFFEDF1EE)
-    val safeIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(trackShape)
-            .background(trackBg)
-            .padding(4.dp),
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-            val slotWidth = maxWidth / options.size.coerceAtLeast(1)
-            val offsetX by animateDpAsState(
-                targetValue = slotWidth * safeIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                label = "segmentSlideX",
-            )
-            val pillBg by animateColorAsState(
-                targetValue = resolvedBg(safeIndex),
-                animationSpec = tween(durationMillis = 180),
-                label = "segmentBgColor",
-            )
-
-            // Sliding elevated 3D pill
-            Box(
-                modifier = Modifier
-                    .offset(x = offsetX)
-                    .width(slotWidth)
-                    .fillMaxHeight()
-                    .shadow(
-                        elevation = 3.dp,
-                        shape = pillShape,
-                        ambientColor = Color.Black.copy(alpha = if (ext.isDark) 0.35f else 0.08f),
-                        spotColor = Color.Black.copy(alpha = if (ext.isDark) 0.35f else 0.08f),
-                    )
-                    .clip(pillShape)
-                    .background(pillBg),
-            )
-
-            Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-                options.forEachIndexed { idx, label ->
-                    val isSelected = idx == safeIndex
-                    val textColor by animateColorAsState(
-                        targetValue = if (isSelected) resolvedText(idx) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "segmentText",
-                    )
-                    val interactionSource = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .pressScale(interactionSource, pressedScale = 0.96f)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                onClick = { onSelect(idx) },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    GlassSegmented(
+        options = options,
+        selected = selectedIndex,
+        onSelect = onSelect,
+        modifier = modifier,
+        height = height,
+        activeBgColor = activeBgColor,
+        activeTextColor = activeTextColor,
+    )
 }
 
 @Composable
@@ -317,8 +284,8 @@ fun StatusBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 color = textColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
             ),
             maxLines = 1,
         )
@@ -421,12 +388,10 @@ fun TransactionRowCard(
 @Composable
 fun PeriodFilterPill(
     label: String,
-    hazeState: HazeState? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     GlassPillSurface(
-        hazeState = hazeState,
         modifier = modifier
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(9999.dp))
@@ -466,56 +431,64 @@ fun ModernTextField(
     maxLines: Int = if (singleLine) 1 else 4,
     keyboardType: KeyboardType = KeyboardType.Text,
     isPassword: Boolean = false,
+    isCurrency: Boolean = false,
     onDarkSurface: Boolean = false,
+    compact: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val ext = LocalSakuKuColors.current
     var isFocused by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    val bgColor = when {
-        onDarkSurface -> Color.White.copy(alpha = 0.14f)
-        ext.isDark -> Color(0xFF1A2520)
-        else -> Color(0xFFF0F3F1)
-    }
+    val bgColor = if (onDarkSurface) Color.White.copy(alpha = 0.14f) else ext.inputBg
+    val restingBorder = if (onDarkSurface) Color.White.copy(alpha = 0.18f) else ext.inputBorder
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused && onDarkSurface -> LimeAccent
-            isFocused -> if (ext.isDark) LimeAccent else PinePrimary
-            else -> Color.Transparent
+            isFocused -> ext.accent
+            else -> restingBorder
         },
         animationSpec = tween(durationMillis = 160),
         label = "inputFocusBorder",
     )
     val textColor = if (onDarkSurface) Color.White else MaterialTheme.colorScheme.onSurface
-    val hintColor = if (onDarkSurface) Color.White.copy(alpha = 0.65f) else ext.textMuted
+    val hintColor = if (onDarkSurface) Color.White.copy(alpha = 0.78f) else ext.textMuted
     val iconColor by animateColorAsState(
         targetValue = when {
             isFocused && onDarkSurface -> LimeAccent
-            isFocused -> if (ext.isDark) LimeAccent else PinePrimary
+            isFocused -> ext.accent
             else -> hintColor
         },
         animationSpec = tween(durationMillis = 160),
         label = "inputIconTint",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (compact) 14.dp else 16.dp)
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
         if (!label.isNullOrBlank()) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (onDarkSurface) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (onDarkSurface) Color.White.copy(alpha = 0.90f) else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (minLines > 1) 84.dp else 54.dp)
+                .heightIn(
+                    min = when {
+                        minLines > 1 -> 84.dp
+                        compact -> 46.dp
+                        else -> 54.dp
+                    },
+                )
                 .clip(shape)
                 .background(bgColor)
-                .border(width = 1.5.dp, color = borderColor, shape = shape)
-                .padding(horizontal = 16.dp, vertical = if (minLines > 1) 14.dp else 10.dp),
+                .border(width = if (isFocused) 1.5.dp else 0.9.dp, color = borderColor, shape = shape)
+                .padding(
+                    horizontal = if (compact) 13.dp else 16.dp,
+                    vertical = if (minLines > 1) 14.dp else if (compact) 8.dp else 10.dp,
+                ),
             verticalAlignment = if (minLines > 1) Alignment.Top else Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
@@ -551,13 +524,14 @@ fun ModernTextField(
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = textColor,
                         fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = if (isCurrency) TABULAR_NUMS else null,
                     ),
-                    cursorBrush = SolidColor(if (onDarkSurface || ext.isDark) LimeAccent else PinePrimary),
+                    cursorBrush = SolidColor(if (onDarkSurface) LimeAccent else ext.accent),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    visualTransformation = if (isPassword && !passwordVisible) {
-                        PasswordVisualTransformation()
-                    } else {
-                        VisualTransformation.None
+                    visualTransformation = when {
+                        isPassword && !passwordVisible -> PasswordVisualTransformation()
+                        isCurrency -> remember { RupiahVisualTransformation() }
+                        else -> VisualTransformation.None
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -591,12 +565,14 @@ fun ModernDropdownField(
     options: List<String>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val ext = LocalSakuKuColors.current
     var expanded by remember { mutableStateOf(false) }
-    val bgColor = if (ext.isDark) Color(0xFF1A2520) else Color(0xFFF0F3F1)
+    val bgColor = ext.inputBg
+    val restingBorder = ext.inputBorder
     val borderColor by animateColorAsState(
-        targetValue = if (expanded) (if (ext.isDark) LimeAccent else PinePrimary) else Color.Transparent,
+        targetValue = if (expanded) ext.accent else restingBorder,
         animationSpec = tween(durationMillis = 160),
         label = "dropdownBorder",
     )
@@ -605,37 +581,45 @@ fun ModernDropdownField(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "dropdownArrow",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (compact) 14.dp else 16.dp)
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 54.dp)
+                    .heightIn(min = if (compact) 46.dp else 54.dp)
                     .clip(shape)
                     .background(bgColor)
-                    .border(width = 1.5.dp, color = borderColor, shape = shape)
+                    .border(width = if (expanded) 1.5.dp else 0.9.dp, color = borderColor, shape = shape)
                     .clickable { expanded = true }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 10.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = selected,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    style = (if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Buka pilihan $label",
                     tint = ext.textMuted,
-                    modifier = Modifier.graphicsLayer { rotationZ = arrowRotation },
+                    modifier = Modifier
+                        .size(if (compact) 18.dp else 22.dp)
+                        .graphicsLayer { rotationZ = arrowRotation },
                 )
             }
             DropdownMenu(
@@ -652,11 +636,7 @@ fun ModernDropdownField(
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal,
                                 ),
-                                color = if (option == selected) {
-                                    if (ext.isDark) LimeAccent else PinePrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                color = if (option == selected) ext.accent else MaterialTheme.colorScheme.onSurface,
                             )
                         },
                         onClick = {
@@ -752,8 +732,8 @@ fun EmptyStateCard(
                     onClick = onAction,
                     shape = RoundedCornerShape(SakuKuRadius.Lg),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PinePrimary,
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
@@ -766,57 +746,53 @@ fun EmptyStateCard(
 
 @Composable
 fun ErrorBannerCard(
-    title: String = "Gagal sinkronisasi",
+    title: String = "Sinkronisasi tertunda",
     message: String,
     onRetry: () -> Unit,
+    pendingCount: Int = 0,
 ) {
     val ext = LocalSakuKuColors.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = ext.expenseBg,
-        border = BorderStroke(1.dp, ext.expense.copy(alpha = 0.4f)),
+    val compactLabel = if (pendingCount > 0) "$pendingCount catatan belum tersinkron" else title
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(ext.expenseBg)
+            .border(0.8.dp, ext.expense.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
+        Icon(
+            imageVector = Icons.Rounded.CloudOff,
+            contentDescription = null,
+            tint = ext.expense,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = compactLabel,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalAlignment = Alignment.Start,
+                .heightIn(min = 34.dp)
+                .clip(RoundedCornerShape(9999.dp))
+                .background(ext.expense)
+                .clickable(onClick = onRetry)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CloudOff,
-                    contentDescription = null,
-                    tint = ext.expense,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = ext.expense,
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = "Ulangi",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1,
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = onRetry,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.expense,
-                    contentColor = Color.White,
-                ),
-                modifier = Modifier.heightIn(min = 44.dp),
-            ) {
-                Text("Coba Lagi", style = MaterialTheme.typography.labelMedium)
-            }
         }
     }
 }
@@ -874,92 +850,52 @@ fun DeleteConfirmDialog(
     formattedAmount: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    visible: Boolean = true,
 ) {
-    val ext = LocalSakuKuColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = {
-            Text(
-                text = "Hapus transaksi ini?",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        },
-        text = {
-            Text(
-                text = "Catatan \"$judul ($formattedAmount)\" akan dihapus dari riwayat dan saldo akan dihitung ulang.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, ext.borderControl),
-                modifier = Modifier.heightIn(min = 44.dp),
-            ) {
-                Text("Batal", color = MaterialTheme.colorScheme.onSurface)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.expense,
-                    contentColor = Color.White,
-                ),
-                modifier = Modifier.heightIn(min = 44.dp),
-            ) {
-                Text("Ya, Hapus")
-            }
-        },
+    LiquidAlert(
+        visible = visible,
+        title = "Hapus transaksi ini?",
+        message = "Catatan \"$judul ($formattedAmount)\" akan dihapus dari riwayat dan saldo akan dihitung ulang.",
+        confirm = "Ya, Hapus",
+        cancel = "Batal",
+        destructive = true,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PeriodPickerSheet(
+    visible: Boolean,
+    backdrop: GlassBackdrop,
     options: List<PeriodOption>,
     selected: PeriodOption,
     onSelect: (PeriodOption) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val ext = LocalSakuKuColors.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = ModalSheetShape,
-        containerColor = MaterialTheme.colorScheme.surface,
+    LiquidSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        backdrop = backdrop,
+        title = "Pilih Periode Laporan",
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
         ) {
-            Text(
-                text = "Pilih Periode Laporan",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
             options.forEach { option ->
                 val isSelected = option.key == selected.key
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(SmoothShape(14.dp))
                         .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .border(
                             width = 1.dp,
                             color = if (isSelected) PinePrimary.copy(alpha = 0.25f) else Color.Transparent,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = SmoothShape(14.dp),
                         )
                         .clickable {
                             onSelect(option)
@@ -985,15 +921,7 @@ fun PeriodPickerSheet(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .heightIn(min = 44.dp),
-            ) {
-                Text("Tutup", color = ext.textMuted)
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }

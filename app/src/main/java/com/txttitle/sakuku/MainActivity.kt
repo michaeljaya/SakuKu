@@ -13,15 +13,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.delay
 import com.txttitle.sakuku.ui.navigation.SakuKuApp
 import com.txttitle.sakuku.ui.navigation.SakuKuViewModel
 import com.txttitle.sakuku.ui.theme.SakuKuTheme
+import com.txttitle.sakuku.widget.WidgetUpdater
 
 class MainActivity : ComponentActivity() {
     private val viewModel: SakuKuViewModel by viewModels()
@@ -41,18 +46,32 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         setContent {
-            val state by viewModel.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
             val isDark = state.prefs.darkMode
+            var barDark by remember { mutableStateOf(isDark) }
             var useDarkStatusBar by remember { mutableStateOf(false) }
-            LaunchedEffect(isDark, useDarkStatusBar) {
+            val view = LocalView.current
+            LaunchedEffect(isDark) {
+                if (barDark != isDark) {
+                    delay(180)
+                    barDark = isDark
+                }
+            }
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, view)
+                val lightIconsOnDarkBg = barDark || useDarkStatusBar
+                controller.isAppearanceLightStatusBars = !lightIconsOnDarkBg
+                controller.isAppearanceLightNavigationBars = !barDark
+            }
+            LaunchedEffect(barDark, useDarkStatusBar) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (isDark || useDarkStatusBar) {
+                    statusBarStyle = if (barDark || useDarkStatusBar) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     },
-                    navigationBarStyle = if (isDark) {
-                        SystemBarStyle.dark(android.graphics.Color.parseColor("#0B110E"))
+                    navigationBarStyle = if (barDark) {
+                        SystemBarStyle.dark(android.graphics.Color.parseColor("#000000"))
                     } else {
                         SystemBarStyle.light(android.graphics.Color.parseColor("#F4F6F5"), android.graphics.Color.parseColor("#F4F6F5"))
                     },
@@ -71,6 +90,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WidgetUpdater.refresh(this)
     }
 
     override fun onNewIntent(intent: Intent) {

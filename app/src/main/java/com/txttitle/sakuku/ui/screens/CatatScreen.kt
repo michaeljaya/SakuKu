@@ -62,13 +62,10 @@ import com.txttitle.sakuku.ui.theme.LimeAccent
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 @Composable
 fun CatatScreen(
     defaultKantong: String,
-    hazeState: HazeState,
     bottomContentPadding: Dp = 136.dp,
     onOpenScan: () -> Unit,
     onOpenVoice: () -> Unit,
@@ -107,98 +104,67 @@ fun CatatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .hazeSource(hazeState)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Column {
-                Text(
-                    text = "Catat Transaksi",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Isi manual, scan struk, atau ucapkan transaksi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textMuted,
-                )
-            }
-        }
-
-        // Quick smart capture row (soft 3D depth, zero boxy outline, zero ripple overlay)
-        item {
-            val tileShape = RoundedCornerShape(16.dp)
-            val tileBg = if (ext.isDark) Color(0xFF141F1A) else Color.White
-            val tileBorder = if (ext.isDark) {
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Transparent))
-            } else {
-                Brush.verticalGradient(listOf(Color.White, Color.Black.copy(alpha = 0.04f)))
-            }
+            val pillShape = RoundedCornerShape(9999.dp)
+            val pillBg = MaterialTheme.colorScheme.surface
+            val pillBorder = ext.pillBorder
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(
+                    text = "Catat",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
+                        .heightIn(min = 42.dp)
                         .pressScale(scanInteraction)
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = tileShape,
-                            ambientColor = if (ext.isDark) Color.Black.copy(alpha = 0.45f) else PineDeep.copy(alpha = 0.08f),
-                            spotColor = if (ext.isDark) Color.Black.copy(alpha = 0.45f) else PineDeep.copy(alpha = 0.08f),
-                        )
-                        .clip(tileShape)
-                        .background(tileBg)
-                        .border(0.6.dp, tileBorder, tileShape)
+                        .clip(pillShape)
+                        .background(pillBg)
+                        .border(0.8.dp, pillBorder, pillShape)
                         .clickable(interactionSource = scanInteraction, indication = null, onClick = onOpenScan)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DocumentScanner,
                         contentDescription = "Scan struk",
-                        tint = if (ext.isDark) LimeAccent else PinePrimary,
-                        modifier = Modifier.size(18.dp),
+                        tint = ext.accent,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Scan Struk",
+                        text = "Scan",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
+                        .heightIn(min = 42.dp)
                         .pressScale(voiceInteraction)
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = tileShape,
-                            ambientColor = if (ext.isDark) Color.Black.copy(alpha = 0.45f) else PineDeep.copy(alpha = 0.08f),
-                            spotColor = if (ext.isDark) Color.Black.copy(alpha = 0.45f) else PineDeep.copy(alpha = 0.08f),
-                        )
-                        .clip(tileShape)
-                        .background(tileBg)
-                        .border(0.6.dp, tileBorder, tileShape)
+                        .clip(pillShape)
+                        .background(pillBg)
+                        .border(0.8.dp, pillBorder, pillShape)
                         .clickable(interactionSource = voiceInteraction, indication = null, onClick = onOpenVoice)
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Suara",
-                        tint = if (ext.isDark) LimeAccent else PinePrimary,
-                        modifier = Modifier.size(18.dp),
+                        contentDescription = "Input suara",
+                        tint = ext.accent,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Suara",
                         style = MaterialTheme.typography.labelMedium,
@@ -208,20 +174,15 @@ fun CatatScreen(
             }
         }
 
-        // Main Form Card
+        // Compact Form Card so Simpan Transaksi stays visible without scrolling on standard phones
         item {
             SakuKuCard(cornerRadius = 20.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = "Jenis Transaksi",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
                     TransactionTypeSegmentedToggle(
                         selectedType = tipe,
                         onSelect = { newType ->
@@ -230,12 +191,14 @@ fun CatatScreen(
                             if (kategori !in list) kategori = list.first()
                             if (newType == "PEMASUKAN") isPrioritas = false
                         },
+                        height = 42.dp,
                     )
 
                     LabeledFormField(
                         label = "Judul Catatan",
                         value = judul,
                         placeholder = if (tipe == "PENGELUARAN") "Contoh: Makan siang warteg" else "Contoh: Gaji bulanan",
+                        compact = true,
                         onValueChange = {
                             judul = it.take(120)
                             errorMsg = null
@@ -247,32 +210,44 @@ fun CatatScreen(
                         value = nominalText,
                         placeholder = "0",
                         prefix = "Rp ",
+                        compact = true,
+                        isCurrency = true,
                         keyboardType = KeyboardType.Number,
                         onValueChange = { raw ->
-                            nominalText = FormatUtils.formatInputDigits(raw)
+                            nominalText = FormatUtils.cleanInputDigits(raw)
                             errorMsg = null
                         },
                     )
 
-                    LabeledDropdownField(
-                        label = "Kategori",
-                        selected = kategori,
-                        options = kategoriOptions,
-                        onSelect = { kategori = it },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LabeledDropdownField(
+                            label = "Kategori",
+                            selected = kategori,
+                            options = kategoriOptions,
+                            compact = true,
+                            onSelect = { kategori = it },
+                            modifier = Modifier.weight(1f),
+                        )
 
-                    LabeledDropdownField(
-                        label = "Sumber Kantong / Rekening",
-                        selected = kantong,
-                        options = KANTONG_LIST,
-                        onSelect = { kantong = it },
-                    )
+                        LabeledDropdownField(
+                            label = "Kantong",
+                            selected = kantong,
+                            options = KANTONG_LIST,
+                            compact = true,
+                            onSelect = { kantong = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
                     LabeledFormField(
-                        label = "Catatan Tambahan (Opsional)",
+                        label = "Catatan (Opsional)",
                         value = catatan,
                         placeholder = "Keterangan singkat",
-                        singleLine = false,
+                        compact = true,
+                        singleLine = true,
                         onValueChange = { catatan = it.take(240) },
                     )
 
@@ -280,32 +255,25 @@ fun CatatScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { isPrioritas = !isPrioritas }
-                                .padding(vertical = 4.dp),
+                                .padding(end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
                                 checked = isPrioritas,
                                 onCheckedChange = { isPrioritas = it },
                                 colors = CheckboxDefaults.colors(
-                                    checkedColor = if (ext.isDark) LimeAccent else PinePrimary,
-                                    checkmarkColor = if (ext.isDark) PineDeep else Color.White,
+                                    checkedColor = ext.accent,
+                                    checkmarkColor = ext.onAccent,
                                 ),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column {
-                                Text(
-                                    text = "Tandai sebagai pengeluaran prioritas",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "Ditampilkan di ringkasan Prioritas vs Biasa.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ext.textMuted,
-                                )
-                            }
+                            Text(
+                                text = "Tandai pengeluaran prioritas",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
 
@@ -345,12 +313,12 @@ fun CatatScreen(
                         interactionSource = saveInteraction,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .pressScale(saveInteraction),
                         shape = RoundedCornerShape(9999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (ext.isDark) LimeAccent else PinePrimary,
-                            contentColor = if (ext.isDark) PineDeep else Color.White,
+                            containerColor = ext.accent,
+                            contentColor = ext.onAccent,
                         ),
                     ) {
                         Icon(
@@ -374,16 +342,16 @@ fun CatatScreen(
 internal fun TransactionTypeSegmentedToggle(
     selectedType: String,
     onSelect: (String) -> Unit,
+    height: Dp = 46.dp,
 ) {
-    val ext = LocalSakuKuColors.current
     val selectedIdx = if (selectedType == "PEMASUKAN") 1 else 0
     SlidingSegmentedControl(
         options = listOf("Pengeluaran", "Pemasukan"),
         selectedIndex = selectedIdx,
         onSelect = { idx -> onSelect(if (idx == 1) "PEMASUKAN" else "PENGELUARAN") },
-        activeBgColor = { idx -> if (idx == 1) ext.incomeBg else ext.expenseBg },
-        activeTextColor = { idx -> if (idx == 1) ext.income else ext.expense },
-        height = 46.dp,
+        activeBgColor = { idx -> if (idx == 1) Color(0xFF15803D) else Color(0xFFD61F45) },
+        activeTextColor = { Color.White },
+        height = height,
     )
 }
 
@@ -394,6 +362,8 @@ internal fun LabeledFormField(
     placeholder: String,
     prefix: String? = null,
     singleLine: Boolean = true,
+    compact: Boolean = false,
+    isCurrency: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     onValueChange: (String) -> Unit,
 ) {
@@ -404,6 +374,8 @@ internal fun LabeledFormField(
         placeholder = placeholder,
         prefix = prefix,
         singleLine = singleLine,
+        compact = compact,
+        isCurrency = isCurrency,
         minLines = if (singleLine) 1 else 2,
         maxLines = if (singleLine) 1 else 4,
         keyboardType = keyboardType,
@@ -416,11 +388,15 @@ internal fun LabeledDropdownField(
     selected: String,
     options: List<String>,
     onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     ModernDropdownField(
         label = label,
         selected = selected,
         options = options,
         onSelect = onSelect,
+        modifier = modifier,
+        compact = compact,
     )
 }
