@@ -1,57 +1,130 @@
-# SakuKu
+# SakuKu - Pencatat Keuangan Mandiri
 
-Aplikasi pencatatan keuangan pribadi berbasis Jetpack Compose (Material 3), penyimpanan lokal-pertama (Room), sinkronisasi cloud gratis lewat Supabase, scan struk belanja, input suara Bahasa Indonesia, dua varian widget layar utama, dan pembaca notifikasi transaksi.
+SakuKu adalah aplikasi Android pencatat keuangan pribadi berbasis Jetpack Compose. Data dicatat secara lokal lebih dulu lalu dapat disinkronkan ke cloud, dilengkapi scan struk belanja, input suara Bahasa Indonesia, widget layar utama, dan pembaca notifikasi transaksi opsional.
 
-## Ringkasan Fitur
+## 1. Identitas Proyek
 
-- **Pencatatan inti:** Beranda dengan kartu saldo utama, animasi angka halus, mode privasi, filter periode lintas layar, Riwayat dengan pencarian dan filter tipe, Catat dinamis (Pengeluaran/Pemasukan), Detail transaksi lengkap dengan lampiran struk dan tombol Bagikan, Edit Transaksi, Analisis 6 kartu (Donut, Batang, Pie, Daftar dengan warna kategori unik), serta Akun dengan avatar logo aplikasi yang bisa diganti foto galeri, kantong default, batas pengeluaran, dan Mode Gelap OLED (`#000000`).
-- **Akun Username & Password:** Daftar dan masuk cukup memakai username dan password tanpa perlu konfirmasi email. Password di-hash di server Supabase Auth (bcrypt ber-salt) melalui HTTPS.
-- **Scan Struk Belanja:** Ambil foto lewat CameraX, pilih dari galeri, atau bagikan gambar struk langsung ke aplikasi (`ACTION_SEND`). Membaca teks dengan ML Kit OCR di perangkat dengan pencocokan merchant populer serta filter header non-merchant.
-- **Input via Suara:** Pengenalan suara Bahasa Indonesia (`id-ID`) lewat `SpeechRecognizer`, memahami istilah nominal populer (`gocap`, `cepek`, `seceng`, `goceng`, `noban`, `setengah juta`, `50 ribu`), deteksi kategori otomatis (13 kategori pengeluaran, 8 pemasukan), serta peringatan kontekstual jika ucapan belum berisi transaksi keuangan atau nominal.
-- **Widget Cepat (2 Varian):**
-  - **SakuKu (Klasik Pine):** Saldo bulan berjalan, badge status anggaran/pengeluaran, tombol sembunyikan/tampilkan nominal, serta pintasan `+ Catat`, `Scan`, dan `Suara`.
-  - **SakuKu Kaca:** Varian transparan bergaya kaca frosted dengan rim specular untuk wallpaper layar utama.
-- **Pembaca Notifikasi Transaksi:** `NotificationListenerService` opsional untuk BCA Mobile, myBCA, Livin' by Mandiri, BRImo, BNI Mobile, wondr by BNI, GoPay, OVO, ShopeePay, DANA, SeaBank, dan Bank Jago. Mendukung nominal mulai dari Rp 1 (termasuk format `1.00` dan `1,00`), mengabaikan OTP/promo, memakai hash SHA-256 256-bit untuk mencegah duplikat, memakai ikon notifikasi khusus SakuKu, serta menyamarkan teks asli perbankan di catatan.
+| Keterangan | Detail |
+| :--- | :--- |
+| Nama Aplikasi | SakuKu |
+| Versi | `2.0` |
+| Platform | Android 8.0 ke atas (API 26) |
+| Pengembang | `txtTitle` |
 
-## Sistem Desain
+## 2. Cara Menjalankan di Laptop
 
-- **Palet utama:** Pine Primary `#0E4D3B`, Pine Deep `#0A382B`, Lime Accent `#B8F255` terbatas sebagai aksen teks/status, di atas kanvas terang `#F4F6F5` dan kanvas gelap OLED `#000000`.
-- **Navigasi terpisah:** Dock bawah terbagi menjadi kapsul `[Beranda | Riwayat]`, tombol `+` terpisah di tengah, dan kapsul `[Analisis | Akun]` dengan efek kaca blur (Haze 2.2.0 di Android 12+, fallback solid di Android 8 sampai 11) dan transisi slide horizontal mulus.
-- **Keamanan aplikasi:** `allowBackup="false"`, aturan eksklusi database/preferensi pada backup & data extraction, HTTPS wajib (`cleartextTrafficPermitted="false"`), validasi username ketat, dan teks notifikasi mentah perbankan tidak disimpan ke database.
+### Prasyarat
+- Git
+- Android Studio dengan Android SDK terbaru (minimal API 26, JDK 17)
 
-## Arsitektur Cloud (Supabase Gratis)
-
-- **Project ref:** `cxhtoeqspwjenuhcwwmy` (`ap-southeast-1`)
-- **Database PostgreSQL + RLS:** `public.profiles` (dengan `username` unik & `avatar_path`), `public.transactions`, `public.transaction_items`.
-- **Storage privat:** bucket `receipts` (5 MB) dan `avatars` (2 MB).
-- **Edge Functions:**
-  - `auth-username`: membuat akun username + password tanpa konfirmasi email (password di-hash bcrypt oleh Supabase Auth).
-  - `parse-receipt`: opsional ekstraksi struk lewat Gemini API dengan fallback lokal.
-  - `parse-voice`: opsional parsing suara lewat Gemini API dengan fallback lokal.
-
-### Setup Migration & Auth Username di Supabase
-
-1. Jalankan SQL di [supabase/migrations/002_username_and_avatars.sql](supabase/migrations/002_username_and_avatars.sql) melalui **SQL Editor** Supabase Dashboard.
-2. Deploy Edge Function `auth-username` (opsional, direkomendasikan):
-   ```powershell
-   npx supabase functions deploy auth-username --no-verify-jwt --project-ref cxhtoeqspwjenuhcwwmy
+### Langkah Singkat
+1. Clone repositori:
+   ```bash
+   git clone https://github.com/michaeljaya/SakuKu.git
+   cd SakuKu
    ```
-3. Sebagai alternatif jika belum men-deploy Edge Function, matikan **Confirm email** di Supabase Dashboard: **Authentication > Sign In / Providers > Email > Confirm email = OFF**.
+2. Buka folder proyek di Android Studio, pastikan `local.properties` mengarah ke Android SDK di laptop Anda, lalu tunggu Gradle Sync selesai.
+3. Build atau jalankan aplikasi:
+   ```powershell
+   # Windows
+   .\gradlew.bat assembleDebug
+   .\gradlew.bat installDebug
+   ```
+   ```bash
+   # macOS / Linux
+   ./gradlew assembleDebug
+   ./gradlew installDebug
+   ```
 
-Jangan pernah menaruh `GEMINI_API_KEY` atau `service_role` key di kode Android maupun repositori git.
+Jika Anda ingin menjalankan sinkronisasi dengan backend sendiri, sesuaikan konfigurasi proyek cloud pada pengaturan build sebelum melakukan kompilasi. Detail skema, kunci layanan, dan aturan akses tidak dicantumkan di README ini.
 
-## Cara Build di Laptop
+## 3. Ringkasan Teknologi
 
-1. Buka folder `D:\txtTilte\SakuKuV2` di Android Studio (atau terminal Windows).
-2. Pastikan `local.properties` mengarah ke lokasi Android SDK Anda.
-3. Jalankan build debug dan unit test:
+- UI dan navigasi memakai Kotlin, Jetpack Compose, Material 3, dan Navigation Compose.
+- Penyimpanan lokal memakai Room dan DataStore Preferences dengan sinkronisasi latar belakang via WorkManager.
+- Layanan akun, database cloud, dan penyimpanan lampiran memakai Supabase melalui klien Ktor.
+- Scan struk memakai CameraX dan ML Kit Text Recognition; pemuatan gambar memakai Coil.
+- Widget layar utama dibuat dengan Jetpack Glance.
+- Komponen efek kaca pada navigasi dan overlay memakai modul lokal `material-glass` (kredit dan lisensi ada di `docs/material-glass/`).
 
-```powershell
-.\gradlew.bat assembleDebug lintDebug testDebugUnitTest --console=plain
+### Struktur Direktori
+
+```text
+SakuKu/
+├── app/src/
+│   ├── main/
+│   │   ├── java/com/txttitle/sakuku/
+│   │   │   ├── MainActivity.kt               # Activity utama dan penerima gambar yang dibagikan
+│   │   │   ├── QuickAddActivity.kt           # Dialog cepat untuk pintasan dari widget
+│   │   │   ├── SakuKuApplication.kt          # Inisialisasi aplikasi
+│   │   │   ├── data/
+│   │   │   │   ├── local/                    # Penyimpanan lokal (Room dan DataStore)
+│   │   │   │   ├── parser/                   # Parser notifikasi, struk, dan suara
+│   │   │   │   ├── remote/                   # Klien dan model data cloud
+│   │   │   │   ├── repository/               # Koordinasi data lokal dan sinkronisasi
+│   │   │   │   └── security/                 # Utilitas validasi dan pemulihan akun
+│   │   │   ├── materialglass/
+│   │   │   │   ├── glass/                    # Komponen bar, sheet, overlay, dan toast
+│   │   │   │   ├── motion/                   # Animasi dan transisi komponen
+│   │   │   │   └── ui/                       # Kontrol dan permukaan pendukung
+│   │   │   ├── notification/                 # Layanan pembaca notifikasi dan notifikasi aplikasi
+│   │   │   ├── sync/                         # Worker sinkronisasi latar belakang
+│   │   │   ├── ui/
+│   │   │   │   ├── components/               # Komponen bersama dan format angka/tanggal
+│   │   │   │   ├── navigation/               # Alur navigasi dan ViewModel utama
+│   │   │   │   ├── screens/                  # Layar Splash, Auth, Beranda, Riwayat, Catat, Scan, Voice, Detail, Edit, Analisis, Akun
+│   │   │   │   └── theme/                    # Palet warna, tipografi, bentuk, dan tema
+│   │   │   └── widget/                       # Widget klasik, widget kaca, aksi, dan updater
+│   │   └── res/
+│   │       ├── drawable/                     # Ikon dan latar XML
+│   │       ├── layout/                       # Layout preview widget
+│   │       ├── mipmap-*/                     # Ikon launcher berbagai kepadatan layar
+│   │       ├── values/                       # String dan tema dasar
+│   │       └── xml/                          # Konfigurasi resource Android dan info widget
+│   └── test/java/com/txttitle/sakuku/
+│       └── ParserUnitTest.kt                 # Unit test parser
+├── docs/material-glass/                      # Kredit dan lisensi komponen UI kaca
+├── supabase/                                 # Konfigurasi backend (tidak diuraikan di sini)
+└── README.md
 ```
 
-APK debug arm64 untuk HP fisik disalin ke `SakuKu-arm64.apk`.
+## 4. Fitur Aplikasi
 
-## Pengembang
+### A. Masuk, Daftar, & Mode Tamu
+Pengguna dapat membuat akun dan masuk memakai username serta password. Tersedia opsi pemulihan password memakai kode pemulihan satu kali, atau mode tamu jika hanya ingin mencatat secara lokal di perangkat.
 
-Dikembangkan oleh **txtTitle**.
+### B. Beranda
+Menampilkan sapaan pengguna, tombol ganti mode terang/gelap, indikator sinkronisasi, dan pemilih periode dinamis (hanya menampilkan bulan aktif dan bulan yang berisi transaksi; opsi `Semua Waktu` muncul bila data lebih dari satu bulan). Kartu saldo utama menyediakan tombol sembunyikan/tampilkan nominal yang terpisah dari privasi di widget, diikuti progres batas pengeluaran (atau pemasukan terpakai jika batas belum diisi) serta maksimal 5 transaksi terbaru.
+
+### C. Riwayat Transaksi
+Menampilkan seluruh transaksi pada periode terpilih lengkap dengan kolom pencarian dan filter `Semua`, `Pengeluaran`, atau `Pemasukan`.
+
+### D. Catat Transaksi
+Mendukung pencatatan pengeluaran dan pemasukan dengan pemisah ribuan otomatis pada kolom nominal, penanda pengeluaran prioritas, kantong default dari pengaturan akun, serta pintasan menuju scan struk dan input suara.
+
+### E. Scan Struk Belanja
+Foto struk dapat diambil dari kamera, dipilih dari galeri, atau dibagikan dari aplikasi lain. Aplikasi membaca teks struk di perangkat, menolak gambar yang tidak mengandung pola belanja, memisahkan daftar item bila terbaca, dan melampirkan foto ke transaksi.
+
+### F. Input via Suara
+Pengguna dapat berbicara dalam Bahasa Indonesia atau mengetik kalimat transaksi singkat (nominal angka, kata bilangan, maupun istilah umum seperti `gocap`, `cepek`, `goceng`, `seceng`, dan `setengah juta`). Bila kalimat belum memuat nominal atau konteks transaksi, aplikasi menampilkan peringatan sebelum menyimpan.
+
+### G. Detail & Edit Transaksi
+Menampilkan rincian transaksi, daftar item struk, dan foto lampiran yang dapat diperbesar layar penuh. Pengguna dapat membagikan ringkasan transaksi, mengedit data, atau menghapusnya dengan konfirmasi.
+
+### H. Analisis Keuangan
+Memuat 6 ringkasan berdasarkan periode aktif: arus kas, pengeluaran per kategori (`Donat`, `Batang`, `Pie`, dan `Daftar`), perbandingan prioritas dan biasa, pengeluaran per kantong, 3 pengeluaran terbesar, serta sumber pemasukan.
+
+### I. Akun & Pembaca Notifikasi
+Pengguna dapat mengubah nama tampilan, mengganti foto profil dari galeri, mengatur kantong default dan batas pengeluaran, membuat kode pemulihan password, mengaktifkan mode gelap, serta keluar akun dengan konfirmasi. Layanan pembaca notifikasi bersifat opsional untuk mencatat transaksi dari beberapa aplikasi m-banking dan e-wallet populer di Indonesia sambil mengabaikan OTP dan promo.
+
+### J. Widget Layar Utama
+Tersedia dua pilihan tampilan: `SakuKu` (latar hijau tua) dan `SakuKu Kaca` (transparan). Keduanya mendukung ukuran `4x1` dan `4x2`, tombol privasi saldo yang mandiri dari aplikasi utama, serta pintasan cepat untuk Catat, Scan, dan Suara.
+
+## 5. Sistem Desain
+
+- Warna utama memakai hijau tua (`#0E4D3B`) dengan aksen hijau muda (`#B8F255`) di atas latar terang (`#F4F6F5`) atau gelap (`#000000`).
+- Navigasi bawah terdiri dari 5 tab: `Beranda`, `Riwayat`, `Catat`, `Analisis`, dan `Akun`.
+- Angka saldo dan nominal memakai tabular numerals agar kolom Rupiah tetap sejajar.
+- Kategori pengeluaran (13): `Makan & Minum`, `Transportasi`, `Belanja`, `Tagihan`, `Kesehatan`, `Pendidikan`, `Hiburan`, `Donasi & Sosial`, `Cicilan & Utang`, `Perawatan`, `Rumah Tangga`, `Transfer`, `Lainnya`.
+- Kategori pemasukan (8): `Gaji`, `Bonus`, `Bisnis & Usaha`, `Freelance`, `Investasi`, `Hadiah & Transfer`, `Refund & Cashback`, `Lainnya`.
+- Kantong (11): `Tunai`, `Bank BCA`, `Mandiri`, `BRI`, `BNI`, `GoPay`, `OVO`, `ShopeePay`, `DANA`, `SeaBank`, `Jago`.
