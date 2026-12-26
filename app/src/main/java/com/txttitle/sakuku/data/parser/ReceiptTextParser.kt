@@ -84,7 +84,7 @@ object ReceiptTextParser {
         "Blue Bird", "KAI", "Pertamina", "Shell", "BP",
         "Apotek", "Kimia Farma", "K-24", "Guardian", "Watsons", "Halodoc",
         "Tokopedia", "Shopee", "Lazada", "Blibli", "Uniqlo", "Gramedia", "IKEA", "Miniso", "MR.DIY", "Ace Hardware",
-        "PLN", "PDAM", "IndiHome", "Biznet", "Telkomsel", "XL", "Indosat",
+        "PLN", "PDAM", "IndiHome", "Biznet", "Telkomsel", "XL Axiata", "Indosat",
     )
     private val deliveryPlatforms = listOf("GoFood", "GrabFood", "ShopeeFood", "Gojek", "Grab")
 
@@ -133,9 +133,13 @@ object ReceiptTextParser {
             val sameLine = extractBestAmountOnLine(line, match.range.last + 1)
             if (sameLine >= 100L) return sameLine
             // 2. ML Kit often places the right-aligned total on the next 1-2 lines
+            // Stop lookahead at tendered cash/change/cashier boundaries so TUNAI never beats TOTAL
             for (look in 1..2) {
                 val nextLine = lines.getOrNull(i + look) ?: break
                 if (ignoreTotalLineRegex.containsMatchIn(nextLine)) continue
+                if (labelRegex !== paidFallbackRegex && Regex("""\b(tunai|cash|kasir|cashier|kembali|kembalian|pembayaran)\b""", RegexOption.IGNORE_CASE).containsMatchIn(nextLine)) {
+                    break
+                }
                 val nextVal = extractBestAmountOnLine(nextLine)
                 if (nextVal >= 100L) return nextVal
             }
@@ -192,7 +196,9 @@ object ReceiptTextParser {
         }
 
         val low = normalizedFull.lowercase()
-        val tipe = if (Regex("""\b(transfer masuk|dana masuk|kredit|gaji|payroll|cashback diterima|refund berhasil|diterima)\b""").containsMatchIn(low)) {
+        val tipe = if (Regex("""\b(transfer masuk|dana masuk|uang masuk|gaji|payroll|cashback diterima|refund berhasil)\b""").containsMatchIn(low) &&
+            !Regex("""\b(kartu\s+kredit|kredit\s+bca|total\s+belanja|struk\s+belanja)\b""").containsMatchIn(low)
+        ) {
             "PEMASUKAN"
         } else {
             "PENGELUARAN"
@@ -370,8 +376,10 @@ object ReceiptTextParser {
         val headerWindow = lines.take(10)
         val headerLow = headerWindow.joinToString("\n").lowercase()
 
-        // 1. Prefer known store/restaurant brands in top header lines
-        val matchedStore = storeMerchants.firstOrNull { headerLow.contains(it.lowercase()) }
+        // 1. Prefer known store/restaurant brands in top header lines using word boundaries
+        val matchedStore = storeMerchants.firstOrNull { brand ->
+            Regex("""\b${Regex.escape(brand)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(headerLow)
+        }
         if (matchedStore != null) return matchedStore
 
         fun isValidMerchantCandidate(rawLine: String): Boolean {
@@ -430,15 +438,15 @@ object ReceiptTextParser {
         val cleaned = raw.replace(Regex("[^0-9.,]"), "").trim('.', ',')
         if (cleaned.isEmpty()) return 0L
 
-        // Exact 2-digit decimal suffix with comma: e.g. "1,00", "1.250,00", "50000,50"
-        if (Regex(""",\d{2}$""").containsMatchIn(cleaned)) {
-            val intPart = cleaned.replace(Regex(""",\d{2}$"""), "").replace(Regex("[.,]"), "")
+        // Exact 1-2 digit decimal suffix with comma: e.g. "1,00", "1.250,00", "50.000,5"
+        if (Regex(""",\d{1,2}$""").containsMatchIn(cleaned)) {
+            val intPart = cleaned.replace(Regex(""",\d{1,2}$"""), "").replace(Regex("[.,]"), "")
             return (intPart.toLongOrNull() ?: 0L).coerceAtLeast(0L)
         }
 
-        // Exact 2-digit decimal suffix with dot: e.g. "1.00", "25.50", "1,250.00", "1.250.00"
-        if (Regex("""\.\d{2}$""").containsMatchIn(cleaned)) {
-            val intPart = cleaned.replace(Regex("""\.\d{2}$"""), "").replace(Regex("[.,]"), "")
+        // Exact 1-2 digit decimal suffix with dot: e.g. "1.00", "25.50", "12.5", "1,250.00"
+        if (Regex("""\.\d{1,2}$""").containsMatchIn(cleaned)) {
+            val intPart = cleaned.replace(Regex("""\.\d{1,2}$"""), "").replace(Regex("[.,]"), "")
             return (intPart.toLongOrNull() ?: 0L).coerceAtLeast(0L)
         }
 
@@ -483,10 +491,10 @@ object ReceiptTextParser {
             Regex("""\b(pendidikan|kuliah|ukt|spp|sekolah|kursus|les|buku|modul|kampus|seminar|bootcamp|ujian|alat\s*tulis|fotokopi|print|skripsi|gramedia)\b""").containsMatchIn(low) -> "Pendidikan"
             Regex("""\b(donasi|sedekah|zakat|infaq|infak|amal|sumbangan|bantuan|sosial|kado|patungan|condolence|kondangan)\b""").containsMatchIn(low) -> "Donasi & Sosial"
             Regex("""\b(cicilan|utang|hutang|kpr|paylater|kredit|pinjaman|angsuran|leasing|kartu\s*kredit)\b""").containsMatchIn(low) -> "Cicilan & Utang"
-            Regex("""\b(hiburan|nonton|bioskop|cgv|xxi|netflix|spotify|youtube|disney|game|steam|ml|valorant|top\s*up\s*game|konser|karaoke|main|healing|liburan|wisata|hotel)\b""").containsMatchIn(low) -> "Hiburan"
+            Regex("""\b(hiburan|nonton|bioskop|cgv|xxi|netflix|spotify|youtube|disney|game|steam|mobile\s*legends|valorant|top\s*up\s*game|konser|karaoke|main|healing|liburan|wisata|hotel)\b""").containsMatchIn(low) -> "Hiburan"
             Regex("""\b(perawatan|skincare|salon|barber|pangkas|cukur|spa|kosmetik|parfum|body\s*care|watsons|guardian|laundry|baju|celana|sepatu)\b""").containsMatchIn(low) -> "Perawatan"
             Regex("""\b(rumah\s*tangga|galon|gas|elpiji|sabun|deterjen|tisu|pel|sapu|perabot|ikea|furniture|dapur|beras|minyak\s*goreng|sembako|kontrakan)\b""").containsMatchIn(low) -> "Rumah Tangga"
-            Regex("""\b(pln|listrik|token|pdam|(?:tagihan|bayar|rekening)\s*air|air\s*pdam|wifi|indihome|biznet|telkom|bpjs|pulsa|paket\s*data|kuota|tagihan|internet|sewa|kos|kost|iuran|pajak|stnk)\b""").containsMatchIn(low) -> "Tagihan"
+            Regex("""\b(pln|listrik|token|pdam|(?:tagihan|bayar|rekening)\s*air|air\s*pdam|wifi|indihome|biznet|telkom|bpjs|pulsa|paket\s*data|kuota|tagihan|internet|sewa|kos|kost|iuran|pajak\s+(?:bumi|kendaraan|tahunan|pbb|motor|mobil)|stnk)\b""").containsMatchIn(low) -> "Tagihan"
             Regex("""\b(gojek|grab|goride|gocar|grabbike|grabcar|blue\s*bird|taxi|taksi|parkir|tol|pertamina|shell|bensin|bbm|pertalite|pertamax|kereta|krl|mrt|lrt|transjakarta|tiket|ojek|ojol|bus|travel|servis\s*motor|tambal\s*ban|cuci\s*mobil)\b""").containsMatchIn(low) -> "Transportasi"
             Regex("""\b(kopi|coffee|cafe|kafe|resto|restoran|warung|warteg|makan|nasi|mie|bakmi|ayam|bakso|soto|sate|ramen|udon|sushi|dimsum|bento|katsu|pizza|burger|pasta|martabak|seblak|geprek|drink|food|gofood|grabfood|shopeefood|starbucks|kfc|mcd|hokben|solaria|mixue|gacoan|bakery|roti|minum|tea|teh|boba|jajan|snack|sarapan|cemilan|dinner|lunch|makan\s*siang|makan\s*malam|kopi\s*kenangan|fore)\b""").containsMatchIn(low) -> "Makan & Minum"
             Regex("""\b(indomaret|alfamart|alfamidi|superindo|hypermart|transmart|familymart|lawson|shopee|tokopedia|lazada|blibli|uniqlo|mall|mart|belanja|beli|checkout|miniso|mr\.?diy|ace\s*hardware)\b""").containsMatchIn(low) -> "Belanja"

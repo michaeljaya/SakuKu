@@ -113,12 +113,16 @@ Deno.serve(async (req) => {
     }
   }
 
+  let ocrText = "";
+  let defaultKantong = "Tunai";
   try {
     const body = await req.json();
     const imageBase64 = String(body.image_base64 ?? "");
-    const mimeType = String(body.mime_type ?? "image/jpeg").slice(0, 40);
-    const ocrText = String(body.ocr_text ?? "");
-    const defaultKantong = String(body.default_kantong ?? "Tunai").slice(0, 40);
+    const rawMime = String(body.mime_type ?? "image/jpeg").trim().toLowerCase();
+    const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    const mimeType = allowedMimes.has(rawMime) ? rawMime : "image/jpeg";
+    ocrText = String(body.ocr_text ?? "");
+    defaultKantong = String(body.default_kantong ?? "Tunai").slice(0, 40);
 
     if (imageBase64.length > MAX_IMAGE_BASE64_LEN || ocrText.length > MAX_OCR_TEXT_LEN) {
       return jsonRes({ error: "Ukuran data struk terlalu besar." }, 413);
@@ -140,9 +144,18 @@ Deno.serve(async (req) => {
         tipe: { type: "string", enum: ["PENGELUARAN", "PEMASUKAN"] },
         kategori: {
           type: "string",
-          enum: ["Makan & Minum", "Transportasi", "Tagihan", "Belanja", "Kesehatan", "Gaji", "Bonus", "Lainnya"],
+          enum: [
+            "Makan & Minum", "Transportasi", "Belanja", "Tagihan", "Kesehatan",
+            "Pendidikan", "Hiburan", "Donasi & Sosial", "Cicilan & Utang",
+            "Perawatan", "Rumah Tangga", "Transfer",
+            "Gaji", "Bonus", "Bisnis & Usaha", "Freelance",
+            "Investasi", "Hadiah & Transfer", "Refund & Cashback", "Lainnya",
+          ],
         },
-        kantong: { type: "string", enum: ["Tunai", "Bank BCA", "GoPay", "OVO", "ShopeePay"] },
+        kantong: {
+          type: "string",
+          enum: ["Tunai", "Bank BCA", "Mandiri", "BRI", "BNI", "GoPay", "OVO", "ShopeePay", "DANA", "SeaBank", "Jago"],
+        },
         tanggal_iso: { type: "string", nullable: true },
         catatan: { type: "string" },
         is_prioritas: { type: "boolean" },
@@ -200,9 +213,13 @@ Deno.serve(async (req) => {
     const parsed = JSON.parse(rawText) as ParsedReceipt;
     return jsonRes({ mode: "gemini", warning: null, receipt: parsed });
   } catch {
-    return jsonRes(
-      { mode: "local", warning: null, receipt: localFallback("", "Tunai") },
-      200,
-    );
+    if (ocrText.trim().length > 0) {
+      return jsonRes({
+        mode: "local",
+        warning: "Layanan pembaca struk sedang terganggu, menggunakan pencocokan lokal.",
+        receipt: localFallback(ocrText, defaultKantong),
+      });
+    }
+    return jsonRes({ error: "Format permintaan struk tidak valid." }, 400);
   }
 });

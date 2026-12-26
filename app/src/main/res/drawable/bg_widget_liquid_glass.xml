@@ -1,47 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Crisp optical rim matching material-glass -->
+    <!-- Crisp optical glass rim matching LiquidTabBar (top/bottom specular bounce, subtle sides) -->
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="22dp" />
+            <corners android:radius="24dp" />
             <gradient
                 android:angle="270"
-                android:startColor="#8CFFFFFF"
-                android:centerColor="#32FFFFFF"
-                android:endColor="#50FFFFFF" />
+                android:startColor="#94FFFFFF"
+                android:centerColor="#1EFFFFFF"
+                android:endColor="#5CFFFFFF" />
         </shape>
     </item>
-    <!-- Translucent dark-pine frosted glass body for crisp contrast over wallpapers -->
+    <!-- Highly translucent neutral-pine glass body so wallpaper shines through cleanly -->
     <item
         android:bottom="1dp"
         android:left="1dp"
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <corners android:radius="21dp" />
-            <gradient
-                android:angle="315"
-                android:centerColor="#780D1F19"
-                android:endColor="#82081410"
-                android:startColor="#62203A31" />
-        </shape>
-    </item>
-    <!-- Top inner specular sheen -->
-    <item
-        android:bottom="44dp"
-        android:left="2dp"
-        android:right="2dp"
-        android:top="2dp">
-        <shape android:shape="rectangle">
-            <corners
-                android:bottomLeftRadius="14dp"
-                android:bottomRightRadius="14dp"
-                android:topLeftRadius="20dp"
-                android:topRightRadius="20dp" />
+            <corners android:radius="23dp" />
             <gradient
                 android:angle="270"
-                android:endColor="#00FFFFFF"
-                android:startColor="#24FFFFFF" />
+                android:startColor="#361B2E28"
+                android:centerColor="#400E1B17"
+                android:endColor="#4E08120F" />
+        </shape>
+    </item>
+    <!-- Seamless full-height optical sheen (no horizontal cutoff line at 4x1 or 4x2) -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="23dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#24FFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#0CFFFFFF" />
         </shape>
     </item>
 </layer-list>

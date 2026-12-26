@@ -46,6 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -191,7 +193,7 @@ fun GlassSwitch(
         // Over the lens, which does not record it: under, it would stay hidden until the lens had gone.
         Box(
             Modifier
-                .offset(x = 2.dp + 24.dp * at)
+                .offset { IntOffset((2.dp + 24.dp * at).roundToPx(), 0) }
                 .size(36.dp, 26.dp)
                 .graphicsLayer {
                     val d = drop()
@@ -242,7 +244,7 @@ fun GlassSlider(
         val travelPx = with(LocalDensity.current) { travel.toPx() }
         val halfPx = with(LocalDensity.current) { thumbWidth.toPx() / 2f }
         // The finger's place along the travel, kept apart from the value so steps do not swallow drags.
-        var finger by remember { mutableStateOf(0f) }
+        var finger by remember { mutableFloatStateOf(0f) }
         val lift = rememberLift(held)
         val lens = rememberGlassBackdrop()
         // Where the thumb is drawn: on the tab bar's springs, close behind a finger and softer to rest.
@@ -408,14 +410,19 @@ fun GlassSegmented(
                             ),
                             contentAlignment = Alignment.Center
                         ) {
+                            val isLifted = lift() > 0.35f
                             Text(
-                                name, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                name,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 color = when {
                                     onPill && i == selected -> inkForSelected
-                                    onPill -> scheme.onPrimary
-                                    i == selected -> activeTextColor?.invoke(i) ?: scheme.primary
-                                    else -> scheme.onSurfaceVariant
-                                }
+                                    onPill -> inkForSelected
+                                    i == selected && !isLifted -> activeTextColor?.invoke(i) ?: scheme.primary
+                                    else -> scheme.onSurface
+                                },
+                                modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
                     }
@@ -531,7 +538,7 @@ fun GlassRangeSlider(
     val scheme = MaterialTheme.colorScheme
     val change by rememberUpdatedState(onValueChange)
     val latest by rememberUpdatedState(value)
-    var held by remember { mutableStateOf(-1) }
+    var held by remember { mutableIntStateOf(-1) }
     val span = range.endInclusive - range.start
     fun share(v: Float) = ((v - range.start) / span).coerceIn(0f, 1f)
     BoxWithConstraints(

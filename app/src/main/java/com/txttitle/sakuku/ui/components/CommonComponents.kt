@@ -542,7 +542,7 @@ fun ModernTextField(
                 isPassword -> {
                     IconButton(
                         onClick = { passwordVisible = !passwordVisible },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -752,11 +752,15 @@ fun ErrorBannerCard(
     pendingCount: Int = 0,
 ) {
     val ext = LocalSakuKuColors.current
-    val compactLabel = if (pendingCount > 0) "$pendingCount catatan belum tersinkron" else title
+    val compactLabel = when {
+        pendingCount > 0 -> "$pendingCount catatan belum tersinkron"
+        message.isNotBlank() -> message
+        else -> title
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(ext.expenseBg)
             .border(0.8.dp, ext.expense.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
@@ -774,17 +778,17 @@ fun ErrorBannerCard(
             text = compactLabel,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Box(
             modifier = Modifier
-                .heightIn(min = 34.dp)
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(9999.dp))
-                .background(ext.expense)
+                .background(if (ext.isDark) Color(0xFFBE123C) else ext.expense)
                 .clickable(onClick = onRetry)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -873,11 +877,14 @@ fun PeriodPickerSheet(
     onSelect: (PeriodOption) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val ext = LocalSakuKuColors.current
+    val sheetDetent = (0.20f + options.size * 0.068f).coerceIn(0.27f, 0.72f)
     LiquidSheet(
         visible = visible,
         onDismiss = onDismiss,
         backdrop = backdrop,
         title = "Pilih Periode Laporan",
+        initialDetent = sheetDetent,
     ) {
         Column(
             modifier = Modifier
@@ -894,14 +901,14 @@ fun PeriodPickerSheet(
                         .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .border(
                             width = 1.dp,
-                            color = if (isSelected) PinePrimary.copy(alpha = 0.25f) else Color.Transparent,
+                            color = if (isSelected) ext.accent.copy(alpha = 0.45f) else Color.Transparent,
                             shape = SmoothShape(14.dp),
                         )
                         .clickable {
                             onSelect(option)
                             onDismiss()
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -921,7 +928,7 @@ fun PeriodPickerSheet(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }

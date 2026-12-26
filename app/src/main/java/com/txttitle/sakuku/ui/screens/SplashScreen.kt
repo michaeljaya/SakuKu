@@ -39,13 +39,19 @@ import com.txttitle.sakuku.R
 import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
-fun SplashScreen(onFinished: () -> Unit) {
+fun SplashScreen(
+    awaitSessionReady: suspend () -> Unit = {},
+    onFinished: () -> Unit,
+) {
     val ext = LocalSakuKuColors.current
     var visible by remember { mutableStateOf(false) }
     val currentOnFinished by rememberUpdatedState(onFinished)
+    val currentAwaitSession by rememberUpdatedState(awaitSessionReady)
 
     val logoScale by animateFloatAsState(
         targetValue = if (visible) 1f else 0.90f,
@@ -63,7 +69,12 @@ fun SplashScreen(onFinished: () -> Unit) {
 
     LaunchedEffect(Unit) {
         visible = true
-        delay(320)
+        coroutineScope {
+            val minTimer = launch { delay(300) }
+            val sessionCheck = launch { currentAwaitSession() }
+            minTimer.join()
+            sessionCheck.join()
+        }
         currentOnFinished()
     }
 

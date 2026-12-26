@@ -15,6 +15,7 @@ import androidx.room.Relation
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 object SyncState {
@@ -93,7 +94,7 @@ interface TransactionDao {
     fun observeAll(): Flow<List<TransactionEntity>>
 
     @Transaction
-    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM transactions WHERE id = :id AND syncState != 'PENDING_DELETE' LIMIT 1")
     fun observeByIdWithItems(id: String): Flow<TransactionWithItems?>
 
     @Transaction
@@ -115,13 +116,19 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE syncState != 'SYNCED'")
     fun observePendingCount(): Flow<Int>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT id FROM transactions WHERE syncState = 'SYNCED'")
+    suspend fun getSyncedIds(): List<String>
+
+    @Upsert
     suspend fun upsert(entity: TransactionEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(entities: List<TransactionEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: TransactionEntity): Long
+
+    @Upsert
     suspend fun insertItems(items: List<TransactionItemEntity>)
 
     @Query("DELETE FROM transaction_items WHERE transactionId = :txId")
@@ -130,24 +137,51 @@ interface TransactionDao {
     @Query("UPDATE transactions SET syncState = :state, updatedAtEpochMs = :now WHERE id = :id")
     suspend fun updateSyncState(id: String, state: String, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE transactions SET userId = :uid, receiptRemotePath = :remoteReceipt, syncState = 'SYNCED', updatedAtEpochMs = :now WHERE id = :id AND updatedAtEpochMs = :expectedUpdatedAt")
+    suspend fun markSyncedIfUnchanged(
+        id: String,
+        uid: String,
+        remoteReceipt: String?,
+        now: Long,
+        expectedUpdatedAt: Long,
+    ): Int
+
+    @Query("UPDATE transactions SET receiptRemotePath = :remoteReceipt WHERE id = :id AND receiptRemotePath IS NULL")
+    suspend fun setReceiptRemotePathIfMissing(id: String, remoteReceipt: String)
+
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteHard(id: String)
 
-    @Query("DELETE FROM transactions WHERE syncState = 'SYNCED' AND id NOT IN (:keepIds)")
-    suspend fun deleteSyncedNotIn(keepIds: List<String>)
+    @Query("DELETE FROM transactions WHERE syncState = 'SYNCED' AND id IN (:ids)")
+    suspend fun deleteSyncedByIds(ids: List<String>)
 
-    @Query("DELETE FROM transactions WHERE syncState = 'SYNCED'")
-    suspend fun deleteAllSynced()
+    @Query("DELETE FROM transactions WHERE userId IS NOT NULL AND userId != :uid")
+    suspend fun deleteOtherUsers(uid: String)
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAllTransactions()
+
+    @Query("DELETE FROM transaction_items")
+    suspend fun deleteAllItems()
+
+    @Transaction
+    suspend fun clearAll() {
+        deleteAllItems()
+        deleteAllTransactions()
+    }
 
     @Transaction
     suspend fun replaceTransactionWithItems(
         entity: TransactionEntity,
         items: List<TransactionItemEntity>,
+        replaceItems: Boolean = true,
     ) {
         upsert(entity)
-        deleteItemsFor(entity.id)
-        if (items.isNotEmpty()) {
-            insertItems(items)
+        if (replaceItems) {
+            deleteItemsFor(entity.id)
+            if (items.isNotEmpty()) {
+                insertItems(items)
+            }
         }
     }
 }

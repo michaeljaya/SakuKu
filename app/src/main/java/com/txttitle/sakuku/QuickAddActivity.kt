@@ -1,5 +1,6 @@
 package com.txttitle.sakuku
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
@@ -63,37 +65,35 @@ import com.txttitle.sakuku.ui.theme.SakuKuTheme
 
 class QuickAddActivity : ComponentActivity() {
     private val viewModel: SakuKuViewModel by viewModels()
+    private var activeMode by mutableStateOf(MODE_MANUAL)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_MANUAL
+        activeMode = intent.getStringExtra(EXTRA_MODE) ?: MODE_MANUAL
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            var isSaving by remember { mutableStateOf(false) }
             SakuKuTheme(darkTheme = state.prefs.darkMode) {
-                if (mode == MODE_VOICE) {
+                if (activeMode == MODE_VOICE) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         VoiceInputSheet(
                             parseVoiceSmart = viewModel::parseVoiceSmart,
                             onSaveAll = { items ->
-                                items.forEach { dto ->
-                                    viewModel.saveTransaction(
-                                        judul = dto.judul,
-                                        nominal = dto.nominal,
-                                        tipe = dto.tipe,
-                                        kategori = dto.kategori,
-                                        kantong = dto.kantong,
-                                        catatan = dto.catatan,
-                                        isPrioritas = dto.isPrioritas,
-                                        source = TxSource.WIDGET,
-                                    )
-                                }
-                                Toast.makeText(
-                                    this@QuickAddActivity,
-                                    "${items.size} transaksi disimpan dari Widget.",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                finish()
+                                if (isSaving || items.isEmpty()) return@VoiceInputSheet
+                                isSaving = true
+                                viewModel.saveTransactionsBatch(
+                                    items = items,
+                                    source = TxSource.WIDGET,
+                                    onDone = {
+                                        Toast.makeText(
+                                            this@QuickAddActivity,
+                                            "${items.size} transaksi disimpan dari Widget.",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        finish()
+                                    },
+                                )
                             },
                             onDismiss = { finish() },
                         )
@@ -101,7 +101,10 @@ class QuickAddActivity : ComponentActivity() {
                 } else {
                     QuickManualOverlay(
                         defaultKantong = state.prefs.defaultKantong,
+                        isSaving = isSaving,
                         onSave = { judul, nominal, tipe, kategori, kantong ->
+                            if (isSaving) return@QuickManualOverlay
+                            isSaving = true
                             viewModel.saveTransaction(
                                 judul = judul,
                                 nominal = nominal,
@@ -128,6 +131,12 @@ class QuickAddActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        activeMode = intent.getStringExtra(EXTRA_MODE) ?: MODE_MANUAL
+    }
+
     companion object {
         const val EXTRA_MODE = "quick_add_mode"
         const val MODE_MANUAL = "manual"
@@ -138,6 +147,7 @@ class QuickAddActivity : ComponentActivity() {
 @Composable
 private fun QuickManualOverlay(
     defaultKantong: String,
+    isSaving: Boolean,
     onSave: (String, Long, String, String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -147,7 +157,14 @@ private fun QuickManualOverlay(
     var nominalText by remember { mutableStateOf("") }
     var kategori by remember { mutableStateOf(KATEGORI_PENGELUARAN.first()) }
     var kantong by remember { mutableStateOf(defaultKantong.ifBlank { KANTONG_LIST.first() }) }
+    var kantongTouched by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(defaultKantong) {
+        if (!kantongTouched && defaultKantong in KANTONG_LIST) {
+            kantong = defaultKantong
+        }
+    }
 
     val kategoriOptions = if (tipe == "PENGELUARAN") KATEGORI_PENGELUARAN else KATEGORI_PEMASUKAN
 
@@ -244,7 +261,10 @@ private fun QuickManualOverlay(
                             label = "Kantong",
                             selected = if (kantong in KANTONG_LIST) kantong else KANTONG_LIST.first(),
                             options = KANTONG_LIST,
-                            onSelect = { kantong = it },
+                            onSelect = {
+                                kantong = it
+                                kantongTouched = true
+                            },
                         )
                     }
                 }
@@ -263,6 +283,7 @@ private fun QuickManualOverlay(
                             else -> onSave(cleanJudul, nominalVal, tipe, kategori, kantong)
                         }
                     },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp),

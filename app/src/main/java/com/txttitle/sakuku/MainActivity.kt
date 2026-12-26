@@ -42,7 +42,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
         requestNotificationPermissionIfNeeded()
 
         setContent {
@@ -112,16 +114,20 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
-            if (uri != null) {
+            if (uri != null && uri.scheme.equals("content", ignoreCase = true)) {
                 viewModel.setSharedImageUri(uri)
             }
+            intent.removeExtra(Intent.EXTRA_STREAM)
+            intent.action = Intent.ACTION_MAIN
             return
         }
         intent.getStringExtra("OPEN_TX_ID")?.let { id ->
             deepLinkTxId = id
+            intent.removeExtra("OPEN_TX_ID")
         }
         intent.getStringExtra("OPEN_ROUTE")?.let { route ->
             deepLinkRoute = route
+            intent.removeExtra("OPEN_ROUTE")
         }
     }
 

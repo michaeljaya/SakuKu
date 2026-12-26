@@ -74,7 +74,12 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const action = String(body.action ?? "signup").trim().toLowerCase();
     const rawUsername = String(body.username ?? "").trim().toLowerCase();
-    const clientIp = (req.headers.get("x-forwarded-for") ?? "unknown").split(",")[0].trim();
+    const trustedIp =
+      req.headers.get("cf-connecting-ip")?.trim() ||
+      req.headers.get("x-real-ip")?.trim() ||
+      (req.headers.get("x-forwarded-for") ?? "unknown").split(",").map((s) => s.trim()).filter(Boolean).pop() ||
+      "unknown";
+    const clientIp = trustedIp;
 
     if (!USERNAME_RE.test(rawUsername)) {
       return jsonRes(
@@ -107,7 +112,7 @@ Deno.serve(async (req) => {
       const { data: profile, error: profErr } = await admin
         .from("profiles")
         .select("id")
-        .ilike("username", rawUsername)
+        .eq("username", rawUsername)
         .maybeSingle();
 
       if (profErr || !profile?.id) {

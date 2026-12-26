@@ -71,25 +71,27 @@ fun LiquidSheet(
     onDismiss: () -> Unit,
     backdrop: GlassBackdrop,
     title: String,
+    initialDetent: Float = Medium,
     onProgress: (Float) -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
     // Shown share of the screen height.
+    val restDetent = initialDetent.coerceIn(0.24f, Large)
     val shown = remember { Animatable(0f, Motion.Fine) }
     var present by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, restDetent) {
         if (visible) {
             present = true
-            shown.animateTo(Medium, Motion.sheet())
+            shown.animateTo(restDetent, Motion.sheet())
         } else if (present) {
             shown.animateTo(0f, Motion.sheet())
             present = false
         }
     }
-    LaunchedEffect(Unit) {
-        snapshotFlow { (shown.value / Medium).coerceIn(0f, 1f) }.collect { onProgress(it) }
+    LaunchedEffect(restDetent) {
+        snapshotFlow { (shown.value / restDetent).coerceIn(0f, 1f) }.collect { onProgress(it) }
     }
     if (!present) return
 
@@ -110,7 +112,7 @@ fun LiquidSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind { drawRect(Color.Black, alpha = 0.32f * (shown.value / Medium).coerceIn(0f, 1f)) }
+                .drawBehind { drawRect(Color.Black, alpha = 0.32f * (shown.value / restDetent).coerceIn(0f, 1f)) }
                 // A sheet on its way out lets taps through, so it can be called back at once.
                 .then(if (visible) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier)
         )
@@ -136,7 +138,7 @@ fun LiquidSheet(
                     onDragStopped = { velocity ->
                         // Where a flick would carry it, then the nearest resting height to that.
                         val projected = shown.value - velocity / screen * 0.18f
-                        val target = listOf(0f, Medium, Large).minBy { abs(it - projected) }
+                        val target = listOf(0f, restDetent, Large).distinct().minBy { abs(it - projected) }
                         if (target == 0f) {
                             onDismiss()
                         } else {
@@ -156,7 +158,8 @@ fun LiquidSheet(
                     .glassBackdrop(surface, Color.Transparent)
                     .liquidGlass(backdrop, 32.dp, solid.copy(alpha = if (isLightSurface()) 0.86f else 0.80f), GlassStyle.Frosted)
                     .drawBehind {
-                        val t = ((shown.value - Medium) / (Large - Medium)).coerceIn(0f, 1f)
+                        val span = (Large - restDetent).coerceAtLeast(0.01f)
+                        val t = ((shown.value - restDetent) / span).coerceIn(0f, 1f)
                         drawRoundRect(solid.copy(alpha = t), cornerRadius = CornerRadius(32.dp.toPx()))
                     }
             )
@@ -169,7 +172,7 @@ fun LiquidSheet(
                     .pointerInput(Unit) {
                         detectTapGestures {
                             scope.launch {
-                                shown.animateTo(if (shown.value > (Medium + Large) / 2) Medium else Large, Motion.sheet())
+                                shown.animateTo(if (shown.value > (restDetent + Large) / 2) restDetent else Large, Motion.sheet())
                             }
                         }
                     },

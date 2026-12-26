@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +121,7 @@ fun AuthScreen(
     var recoveryCode by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
-    var issuedRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var issuedRecoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
 
     val heroBrush = if (ext.isDark) {
         Brush.verticalGradient(listOf(Color(0xFF000000), Color(0xFF07231A), PineDeep))
@@ -247,7 +248,7 @@ fun AuthScreen(
                                     style = MaterialTheme.typography.headlineMedium.copy(
                                         fontSize = 24.sp,
                                         lineHeight = 31.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                     ),
                                     color = Color.White,
                                 )
@@ -295,7 +296,7 @@ fun AuthScreen(
                             AuthMode.CHANGE_PASSWORD -> "Ganti Password"
                             AuthMode.FORGOT_PASSWORD -> "Lupa Password"
                         },
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -312,7 +313,7 @@ fun AuthScreen(
                                     color = ext.accent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { switchMode(AuthMode.REGISTER) }
+                                        .clickable(enabled = !isLoading) { switchMode(AuthMode.REGISTER) }
                                         .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                             }
@@ -324,7 +325,7 @@ fun AuthScreen(
                                     color = ext.accent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { switchMode(AuthMode.LOGIN) }
+                                        .clickable(enabled = !isLoading) { switchMode(AuthMode.LOGIN) }
                                         .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                             }
@@ -335,7 +336,7 @@ fun AuthScreen(
                                     color = ext.accent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { switchMode(AuthMode.LOGIN) }
+                                        .clickable(enabled = !isLoading) { switchMode(AuthMode.LOGIN) }
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
@@ -373,7 +374,7 @@ fun AuthScreen(
                     ModernTextField(
                         value = username,
                         onValueChange = { raw ->
-                            username = raw.lowercase().filter { it.isLetterOrDigit() || it == '.' || it == '_' }.take(24)
+                            username = raw.lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' }.take(24)
                             errorMsg = null
                         },
                         placeholder = "Username (contoh: budi.santoso)",
@@ -665,6 +666,7 @@ fun AuthScreen(
 
                         Surface(
                             onClick = onContinueGuest,
+                            enabled = !isLoading,
                             interactionSource = guestInteraction,
                             shape = RoundedCornerShape(9999.dp),
                             color = ext.inputBg,

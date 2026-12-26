@@ -21,6 +21,10 @@ class PaymentNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val posted = sbn ?: return
         if (posted.packageName == packageName) return
+        val flags = posted.notification.flags
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0 || (flags and Notification.FLAG_ONGOING_EVENT) != 0) {
+            return
+        }
 
         val extras = posted.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -43,10 +47,8 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 allowedPackages = prefs.allowedNotifApps,
             ) ?: return@launch
 
-            if (repo.existsNotificationHash(parsed.hash)) return@launch
-
             if (prefs.notifAutoSave) {
-                val txId = repo.saveTransaction(
+                val txId = repo.trySaveNotificationTransaction(
                     judul = parsed.judul,
                     nominal = parsed.nominal,
                     tipe = parsed.tipe,
@@ -55,9 +57,8 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                     tanggalEpochMs = posted.postTime,
                     catatan = parsed.catatan,
                     isPrioritas = parsed.tipe == "PENGELUARAN" && (parsed.kategori == "Tagihan" || parsed.kategori == "Kesehatan"),
-                    source = TxSource.NOTIFICATION,
                     notificationHash = parsed.hash,
-                )
+                ) ?: return@launch
                 NotificationHelper.showAutoRecorded(
                     context = applicationContext,
                     txId = txId,
@@ -67,6 +68,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                     kantong = parsed.kantong,
                 )
             } else {
+                if (repo.existsNotificationHash(parsed.hash)) return@launch
                 NotificationHelper.showDetectedReminder(
                     context = applicationContext,
                     hash = parsed.hash,
@@ -88,7 +90,10 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         fun isNotificationAccessGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
             val target = ComponentName(context, PaymentNotificationListenerService::class.java).flattenToString()
-            return flat.split(':').any { it.equals(target, ignoreCase = true) || it.contains(context.packageName) }
+            return flat.split(':').any { entry ->
+                entry.equals(target, ignoreCase = true) ||
+                    ComponentName.unflattenFromString(entry)?.packageName == context.packageName
+            }
         }
     }
 }

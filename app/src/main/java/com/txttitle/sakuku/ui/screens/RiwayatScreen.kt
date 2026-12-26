@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -85,7 +86,11 @@ fun RiwayatScreen(
                     text = "Riwayat Transaksi",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 PeriodFilterPill(
                     label = state.selectedPeriod.shortLabel,
                     onClick = onOpenPeriodPicker,
@@ -113,9 +118,13 @@ fun RiwayatScreen(
         }
 
         item {
-            val allCount = state.periodTransactions.size
-            val outCount = state.periodTransactions.count { it.tipe == "PENGELUARAN" }
-            val inCount = state.periodTransactions.count { it.tipe == "PEMASUKAN" }
+            val counts = remember(state.periodTransactions) {
+                val total = state.periodTransactions.size
+                val out = state.periodTransactions.count { it.tipe == "PENGELUARAN" }
+                val inc = state.periodTransactions.count { it.tipe == "PEMASUKAN" }
+                Triple(total, out, inc)
+            }
+            val (allCount, outCount, inCount) = counts
             val selectedIndex = when (filterTipe) {
                 "PENGELUARAN" -> 1
                 "PEMASUKAN" -> 2

@@ -2,6 +2,7 @@ package com.txttitle.sakuku.data.security
 
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 
 object SecurityUtils {
     private const val RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -20,7 +21,7 @@ object SecurityUtils {
     }
 
     fun normalizeRecoveryCode(raw: String): String =
-        raw.uppercase().filter { it.isLetterOrDigit() }
+        raw.uppercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
     fun isValidRecoveryCodeFormat(raw: String): Boolean {
         val clean = normalizeRecoveryCode(raw)
@@ -38,7 +39,8 @@ object SecurityUtils {
     }
 
     fun validateNewPassword(newPassword: String, confirmPassword: String): String? = when {
-        newPassword.length !in 6..72 -> "Password baru harus 6 sampai 72 karakter."
+        newPassword.length < 6 -> "Password baru harus 6 sampai 72 karakter."
+        newPassword.toByteArray(Charsets.UTF_8).size > 72 -> "Password baru terlalu panjang (maksimal 72 byte)."
         newPassword != confirmPassword -> "Konfirmasi password baru tidak sama."
         else -> null
     }

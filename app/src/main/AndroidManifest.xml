@@ -66,24 +66,11 @@
             </intent-filter>
         </service>
 
-        <!-- Widget 1: SakuKu Classic Pine (4x2) -->
-        <receiver
-            android:name=".widget.SakuKuWidgetReceiver"
-            android:exported="true"
-            android:label="@string/widget_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/sakuku_widget_info" />
-        </receiver>
-
-        <!-- Widget 2: SakuKu Classic Pine Mini (4x1, 1 Baris) -->
+        <!-- Widget 1: SakuKu (Classic Pine, default 4x1, resizable to 4x2) -->
         <receiver
             android:name=".widget.SakuKuMiniWidgetReceiver"
             android:exported="true"
-            android:label="@string/widget_mini_name">
+            android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -92,24 +79,11 @@
                 android:resource="@xml/sakuku_widget_mini_info" />
         </receiver>
 
-        <!-- Widget 3: SakuKu Kaca (4x2, Liquid Glass) -->
-        <receiver
-            android:name=".widget.SakuKuGlassWidgetReceiver"
-            android:exported="true"
-            android:label="@string/widget_glass_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/sakuku_widget_glass_info" />
-        </receiver>
-
-        <!-- Widget 4: SakuKu Kaca Mini (4x1, 1 Baris Liquid Glass) -->
+        <!-- Widget 2: SakuKu Kaca (Liquid Glass, default 4x1, resizable to 4x2) -->
         <receiver
             android:name=".widget.SakuKuGlassMiniWidgetReceiver"
             android:exported="true"
-            android:label="@string/widget_glass_mini_name">
+            android:label="@string/widget_glass_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

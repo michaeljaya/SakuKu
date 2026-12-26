@@ -23,22 +23,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class MainUiState(
     val allTransactions: List<TransactionEntity> = emptyList(),
     val periodTransactions: List<TransactionEntity> = emptyList(),
-    val selectedPeriod: PeriodOption = FormatUtils.recentPeriods().first(),
-    val periodOptions: List<PeriodOption> = FormatUtils.recentPeriods(),
+    val selectedPeriod: PeriodOption = FormatUtils.currentMonthPeriod(),
+    val periodOptions: List<PeriodOption> = listOf(FormatUtils.currentMonthPeriod()),
     val prefs: UserPrefs = UserPrefs(),
     val pendingSyncCount: Int = 0,
     val isSyncing: Boolean = false,
+    val isAuthLoading: Boolean = false,
     val isInitialLoading: Boolean = true,
     val syncError: String? = null,
     val userEmail: String? = null,
     val isLoggedIn: Boolean = false,
+    val isAuthInitializing: Boolean = true,
+    val hasSavedSession: Boolean = false,
 ) {
     val totalMasuk: Long get() = periodTransactions.filter { it.tipe == "PEMASUKAN" }.sumOf { it.nominal }
     val totalKeluar: Long get() = periodTransactions.filter { it.tipe == "PENGELUARAN" }.sumOf { it.nominal }
@@ -53,8 +58,9 @@ data class MainUiState(
 class SakuKuViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = (application as SakuKuApplication).repository
 
-    private val _selectedPeriod = MutableStateFlow(FormatUtils.recentPeriods().first())
+    private val _selectedPeriod = MutableStateFlow(FormatUtils.currentMonthPeriod())
     private val _isSyncing = MutableStateFlow(false)
+    private val _isAuthLoading = MutableStateFlow(false)
     private val _isInitialLoading = MutableStateFlow(true)
     private val _syncError = MutableStateFlow<String?>(null)
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -71,8 +77,22 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val authInfoFlow = repo.sessionStatusFlow.combine(repo.prefsFlow) { status, prefs ->
+        val initializing = status is SessionStatus.Initializing
         val loggedIn = status is SessionStatus.Authenticated
-        Pair(loggedIn, prefs)
+        // Keep user inside the app when offline if a real account session is saved locally (signOut clears username)
+        val hasSaved = loggedIn || (prefs.username.isNotBlank() && status !is SessionStatus.NotAuthenticated)
+        Triple(loggedIn, Pair(initializing, hasSaved), prefs)
+    }
+
+    private data class SyncUiMeta(
+        val syncing: Boolean,
+        val authLoading: Boolean,
+        val initialLoading: Boolean,
+        val syncErr: String?,
+    )
+
+    private val syncStateFlow = combine(_isSyncing, _isAuthLoading, _isInitialLoading, _syncError) { syncing, authLoading, initialLoading, syncErr ->
+        SyncUiMeta(syncing, authLoading, initialLoading, syncErr)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -80,21 +100,27 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         _selectedPeriod,
         authInfoFlow,
         repo.pendingSyncCountFlow,
-        _isSyncing,
-    ) { allTx, period, authPair, pendingCount, syncing ->
-        val (loggedIn, prefs) = authPair
+        syncStateFlow,
+    ) { allTx, period, authTriple, pendingCount, syncMeta ->
+        val (loggedIn, initAndSaved, prefs) = authTriple
+        val (initializing, hasSaved) = initAndSaved
+        val dynamicOptions = FormatUtils.periodsForTransactions(allTx)
+        val effectivePeriod = dynamicOptions.firstOrNull { it.key == period.key } ?: dynamicOptions.first()
         MainUiState(
             allTransactions = allTx,
-            periodTransactions = FormatUtils.filterByPeriod(allTx, period),
-            selectedPeriod = period,
-            periodOptions = FormatUtils.recentPeriods(),
+            periodTransactions = FormatUtils.filterByPeriod(allTx, effectivePeriod),
+            selectedPeriod = effectivePeriod,
+            periodOptions = dynamicOptions,
             prefs = prefs,
             pendingSyncCount = pendingCount,
-            isSyncing = syncing,
-            isInitialLoading = _isInitialLoading.value,
-            syncError = _syncError.value,
+            isSyncing = syncMeta.syncing,
+            isAuthLoading = syncMeta.authLoading,
+            isInitialLoading = syncMeta.initialLoading,
+            syncError = syncMeta.syncErr,
             userEmail = if (loggedIn) repo.currentUserEmail() else null,
             isLoggedIn = loggedIn,
+            isAuthInitializing = initializing,
+            hasSavedSession = hasSaved,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -102,11 +128,21 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = MainUiState(),
     )
 
+    suspend fun awaitSessionDecision(timeoutMs: Long = 2_500L) {
+        withTimeoutOrNull(timeoutMs) {
+            repo.sessionStatusFlow.first { it !is SessionStatus.Initializing }
+        }
+    }
+
     init {
         viewModelScope.launch {
             _isInitialLoading.value = false
-            if (repo.currentUserId() != null) {
-                syncNow(silent = true)
+            var syncedOnceOnRestore = false
+            repo.sessionStatusFlow.collect { status ->
+                if (status is SessionStatus.Authenticated && !syncedOnceOnRestore) {
+                    syncedOnceOnRestore = true
+                    syncNow(silent = true)
+                }
             }
         }
     }
@@ -148,6 +184,7 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
             if (!silent) _events.tryEmit("Masuk ke akun di tab Akun untuk sinkronisasi otomatis.")
             return
         }
+        if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
             _syncError.value = null
@@ -167,10 +204,11 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun signInWithUsername(username: String, password: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
+            _isAuthLoading.value = true
             val res = repo.signInWithUsername(username, password)
-            _isSyncing.value = false
+            _isAuthLoading.value = false
             res.onSuccess {
                 _events.tryEmit("Berhasil masuk.")
                 onSuccess()
@@ -192,10 +230,11 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         onSuccess: (String, String?) -> Unit,
         onError: (String) -> Unit,
     ) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
+            _isAuthLoading.value = true
             val res = repo.signUpWithUsername(displayName, username, password)
-            _isSyncing.value = false
+            _isAuthLoading.value = false
             res.onSuccess { outcome ->
                 _events.tryEmit(outcome.message)
                 onSuccess(outcome.message, outcome.recoveryCode)
@@ -217,10 +256,11 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
+            _isAuthLoading.value = true
             val res = repo.changePasswordWithOld(username, oldPassword, newPassword)
-            _isSyncing.value = false
+            _isAuthLoading.value = false
             res.onSuccess { msg ->
                 _events.tryEmit(msg)
                 onSuccess(msg)
@@ -241,10 +281,11 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
+            _isAuthLoading.value = true
             val res = repo.changePasswordLoggedIn(currentPassword, newPassword)
-            _isSyncing.value = false
+            _isAuthLoading.value = false
             res.onSuccess { msg ->
                 _events.tryEmit(msg)
                 onSuccess(msg)
@@ -266,10 +307,11 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
+        if (_isAuthLoading.value) return
         viewModelScope.launch {
-            _isSyncing.value = true
+            _isAuthLoading.value = true
             val res = repo.resetPasswordWithRecoveryCode(username, recoveryCode, newPassword)
-            _isSyncing.value = false
+            _isAuthLoading.value = false
             res.onSuccess { msg ->
                 _events.tryEmit(msg)
                 onSuccess(msg)
@@ -456,6 +498,7 @@ class SakuKuViewModel(application: Application) : AndroidViewModel(application) 
                 receiptLocalPath = existing.receiptLocalPath,
                 receiptRemotePath = existing.receiptRemotePath,
                 notificationHash = existing.notificationHash,
+                preserveItems = true,
             )
             _events.tryEmit("Perubahan transaksi disimpan.")
             onDone()

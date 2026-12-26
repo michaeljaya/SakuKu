@@ -84,6 +84,7 @@ import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
 import com.txttitle.sakuku.ui.theme.SakuKuRadius
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,6 +111,8 @@ fun VoiceInputSheet(
     var statusWarning by remember { mutableStateOf<String?>(null) }
     var parseMode by remember { mutableStateOf<String?>(null) }
     val parsedItems = remember { mutableStateListOf<ParsedVoiceTxDto>() }
+    var parseJob by remember { mutableStateOf<Job?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
 
     val speechAvailable = remember { SpeechRecognizer.isRecognitionAvailable(context) }
     val recognizer = remember {
@@ -122,7 +125,8 @@ fun VoiceInputSheet(
             statusWarning = null
             return
         }
-        scope.launch {
+        parseJob?.cancel()
+        parseJob = scope.launch {
             isParsing = true
             statusError = null
             statusWarning = null
@@ -293,7 +297,7 @@ fun VoiceInputSheet(
                         },
                         modifier = Modifier.size(64.dp),
                         shape = CircleShape,
-                        color = if (isListening) ext.expense else LimeAccent,
+                        color = if (isListening) Color(0xFFBE123C) else LimeAccent,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -451,8 +455,14 @@ fun VoiceInputSheet(
                                     ),
                                 )
                                 IconButton(
-                                    onClick = { parsedItems.removeAt(idx) },
-                                    modifier = Modifier.size(36.dp),
+                                    onClick = {
+                                        if (idx in parsedItems.indices && parsedItems[idx] == item) {
+                                            parsedItems.removeAt(idx)
+                                        } else {
+                                            parsedItems.remove(item)
+                                        }
+                                    },
+                                    modifier = Modifier.size(44.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -466,7 +476,12 @@ fun VoiceInputSheet(
                     }
 
                     Button(
-                        onClick = { onSaveAll(parsedItems.toList()) },
+                        onClick = {
+                            if (isSaving || parsedItems.isEmpty()) return@Button
+                            isSaving = true
+                            onSaveAll(parsedItems.toList())
+                        },
+                        enabled = !isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp),

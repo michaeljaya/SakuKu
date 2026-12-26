@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -68,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,10 +150,14 @@ fun AkunScreen(
     LaunchedEffect(state.prefs.avatarLocalPath, state.prefs.avatarRemotePath) {
         val local = state.prefs.avatarLocalPath
         val remote = state.prefs.avatarRemotePath
-        avatarModel = when {
-            !local.isNullOrBlank() && File(local).exists() -> File(local)
-            !remote.isNullOrBlank() -> loadAvatarSignedUrl(remote)
-            else -> null
+        val localFile = local?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+        if (localFile != null) {
+            avatarModel = localFile
+        } else {
+            avatarModel = null
+            if (!remote.isNullOrBlank()) {
+                avatarModel = loadAvatarSignedUrl(remote)
+            }
         }
     }
 
@@ -169,18 +175,31 @@ fun AkunScreen(
     var confirmPassDraft by remember { mutableStateOf("") }
     var changePassError by remember { mutableStateOf<String?>(null) }
     var hasRecoveryCode by remember { mutableStateOf(false) }
-    var generatedRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var isGeneratingCode by remember { mutableStateOf(false) }
+    var generatedRecoveryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var nameDraft by remember(state.prefs.displayName) { mutableStateOf(state.prefs.displayName) }
 
     LaunchedEffect(state.isLoggedIn) {
         hasRecoveryCode = if (state.isLoggedIn) checkHasRecoveryCode() else false
     }
 
-    var kantongDraft by remember(state.prefs.defaultKantong) { mutableStateOf(state.prefs.defaultKantong) }
-    var batasDraft by remember(state.prefs.batasPengeluaran) {
+    var kantongDraft by remember { mutableStateOf(state.prefs.defaultKantong) }
+    var batasDraft by remember {
         mutableStateOf(
             if (state.prefs.batasPengeluaran > 0L) state.prefs.batasPengeluaran.toString() else "",
         )
+    }
+    var lastSyncedKantong by remember { mutableStateOf(state.prefs.defaultKantong) }
+    var lastSyncedBatas by remember { mutableStateOf(state.prefs.batasPengeluaran) }
+    LaunchedEffect(state.prefs.defaultKantong, state.prefs.batasPengeluaran) {
+        val localBatas = FormatUtils.parseInputDigits(batasDraft)
+        val isDirty = kantongDraft != lastSyncedKantong || localBatas != lastSyncedBatas
+        if (!isDirty) {
+            kantongDraft = state.prefs.defaultKantong
+            batasDraft = if (state.prefs.batasPengeluaran > 0L) state.prefs.batasPengeluaran.toString() else ""
+        }
+        lastSyncedKantong = state.prefs.defaultKantong
+        lastSyncedBatas = state.prefs.batasPengeluaran
     }
     var showAppWhitelist by remember { mutableStateOf(false) }
 
@@ -197,14 +216,15 @@ fun AkunScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Text(
                 text = "Akun",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.staggeredEntrance(0),
             )
@@ -503,7 +523,7 @@ fun AkunScreen(
                 ) {
                     Text(
                         text = "Preferensi",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
 
@@ -549,7 +569,7 @@ fun AkunScreen(
                     SettingsSwitchRow(
                         icon = Icons.Rounded.VisibilityOff,
                         title = "Sembunyikan Saldo",
-                        subtitle = "Tutup nominal di aplikasi dan widget",
+                        subtitle = "Tutup nominal di dalam aplikasi",
                         checked = state.prefs.hideBalance,
                         onCheckedChange = { onToggleHideBalance() },
                     )
@@ -572,7 +592,7 @@ fun AkunScreen(
                     ) {
                         Text(
                             text = "Keamanan Akun",
-                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Row(
@@ -639,13 +659,17 @@ fun AkunScreen(
                                 )
                             }
                             TextButton(
+                                enabled = !isGeneratingCode,
                                 onClick = {
+                                    if (isGeneratingCode) return@TextButton
+                                    isGeneratingCode = true
                                     onGenerateRecoveryCode(
                                         { code ->
+                                            isGeneratingCode = false
                                             hasRecoveryCode = true
                                             generatedRecoveryCode = code
                                         },
-                                        { /* event toast already emitted */ },
+                                        { isGeneratingCode = false },
                                     )
                                 },
                             ) {
@@ -690,7 +714,7 @@ fun AkunScreen(
                             )
                             Text(
                                 text = "Pembaca Notifikasi",
-                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -712,7 +736,13 @@ fun AkunScreen(
                         Button(
                             onClick = {
                                 val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                context.startActivity(intent)
+                                runCatching { context.startActivity(intent) }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        "Buka Pengaturan > Akses Notifikasi secara manual di perangkat ini.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             },
                             interactionSource = permInteraction,
                             modifier = Modifier
@@ -786,8 +816,8 @@ fun AkunScreen(
                                         checked = checked,
                                         onCheckedChange = { onToggleAllowedApp(pkg, it) },
                                         colors = CheckboxDefaults.colors(
-                                            checkedColor = PinePrimary,
-                                            checkmarkColor = Color.White,
+                                            checkedColor = ext.accent,
+                                            checkmarkColor = ext.onAccent,
                                         ),
                                     )
                                     Text(

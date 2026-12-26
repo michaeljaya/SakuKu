@@ -53,10 +53,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -81,6 +83,7 @@ import java.io.File
 @Composable
 fun DetailScreen(
     data: TransactionWithItems?,
+    isLoading: Boolean = false,
     loadReceiptSignedUrl: suspend (String) -> String?,
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
@@ -95,10 +98,14 @@ fun DetailScreen(
     LaunchedEffect(data?.transaction?.receiptLocalPath, data?.transaction?.receiptRemotePath) {
         val localPath = data?.transaction?.receiptLocalPath
         val remotePath = data?.transaction?.receiptRemotePath
-        imageModel = when {
-            !localPath.isNullOrBlank() && File(localPath).exists() -> File(localPath)
-            !remotePath.isNullOrBlank() -> loadReceiptSignedUrl(remotePath)
-            else -> null
+        val localFile = localPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+        if (localFile != null) {
+            imageModel = localFile
+        } else {
+            imageModel = null
+            if (!remotePath.isNullOrBlank()) {
+                imageModel = loadReceiptSignedUrl(remotePath)
+            }
         }
     }
 
@@ -132,18 +139,29 @@ fun DetailScreen(
         }
 
         if (data == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                EmptyStateCard(
-                    title = "Transaksi tidak ditemukan",
-                    description = "Catatan ini mungkin sudah dihapus atau belum tersedia di perangkat.",
-                    actionLabel = "Kembali",
-                    onAction = onBack,
-                )
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    com.txttitle.sakuku.ui.components.LoadingSkeletonCard()
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    EmptyStateCard(
+                        title = "Transaksi tidak ditemukan",
+                        description = "Catatan ini mungkin sudah dihapus atau belum tersedia di perangkat.",
+                        actionLabel = "Kembali",
+                        onAction = onBack,
+                    )
+                }
             }
             return@Column
         }
@@ -435,6 +453,7 @@ private fun FullScreenReceiptDialog(
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -445,7 +464,8 @@ private fun FullScreenReceiptDialog(
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.96f))
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .onSizeChanged { containerSize = it },
         ) {
             AsyncImage(
                 model = model,
@@ -465,14 +485,16 @@ private fun FullScreenReceiptDialog(
                             },
                         )
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(containerSize) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val newScale = (scale * zoom).coerceIn(1f, 4f)
                             scale = newScale
-                            offset = if (newScale > 1f) {
+                            val maxX = ((containerSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                            val maxY = ((containerSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                            offset = if (newScale > 1.01f) {
                                 Offset(
-                                    x = (offset.x + pan.x).coerceIn(-600f * newScale, 600f * newScale),
-                                    y = (offset.y + pan.y).coerceIn(-900f * newScale, 900f * newScale),
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
                                 )
                             } else {
                                 Offset.Zero

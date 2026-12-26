@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -147,18 +148,12 @@ fun AnalisisScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Analisis",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = "${txs.size} transaksi pada periode ini",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.textMuted,
-                    )
-                }
+                Text(
+                    text = "Analisis",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
                 PeriodFilterPill(
                     label = state.selectedPeriod.shortLabel,
                     onClick = onOpenPeriodPicker,
@@ -186,7 +181,7 @@ fun AnalisisScreen(
                     ) {
                         Text(
                             text = "Ringkasan Arus Kas",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = Color.White,
                         )
                         Box(
@@ -229,7 +224,7 @@ fun AnalisisScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                             Text("Total Keluar", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
@@ -275,7 +270,7 @@ fun AnalisisScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                             Text("Rata-rata Keluar", style = MaterialTheme.typography.labelSmall, color = OnPineMuted)
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
@@ -321,7 +316,7 @@ fun AnalisisScreen(
                 ) {
                     Text(
                         text = "Pengeluaran per Kategori",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
 
@@ -336,6 +331,8 @@ fun AnalisisScreen(
                             options = listOf("Donat", "Batang", "Pie", "Daftar"),
                             selectedIndex = chartMode,
                             onSelect = { chartMode = it },
+                            activeBgColor = { ext.accent },
+                            activeTextColor = { ext.onAccent },
                             height = 38.dp,
                         )
 
@@ -404,7 +401,7 @@ fun AnalisisScreen(
                 ) {
                     Text(
                         text = "Prioritas vs Biasa",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     BudgetProgressBar(
@@ -425,7 +422,8 @@ fun AnalisisScreen(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Biasa (${FormatUtils.formatPercent(100.0 - prioPct)})", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
+                            val biasaPct = if (totalOut > 0L) (100.0 - prioPct).coerceAtLeast(0.0) else 0.0
+                            Text("Biasa (${FormatUtils.formatPercent(biasaPct)})", style = MaterialTheme.typography.labelSmall, color = ext.textMuted)
                             Text(
                                 text = if (hide) "Rp ••••" else FormatUtils.formatRp(biasaSum),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR_NUMS),
@@ -451,7 +449,7 @@ fun AnalisisScreen(
                 ) {
                     Text(
                         text = "Pengeluaran per Kantong",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (byWallet.isEmpty()) {
@@ -504,7 +502,7 @@ fun AnalisisScreen(
                 ) {
                     Text(
                         text = "3 Pengeluaran Terbesar",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (top3.isEmpty()) {
@@ -571,7 +569,7 @@ fun AnalisisScreen(
                 ) {
                     Text(
                         text = "Sumber Pemasukan",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (byIncome.isEmpty()) {
@@ -757,7 +755,7 @@ private fun CategoryBarChart(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(156.dp)
+            .heightIn(min = 156.dp)
             .padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
@@ -895,7 +893,7 @@ private fun shortRupiah(amount: Long): String {
     val abs = kotlin.math.abs(amount)
     val sign = if (amount < 0L) "-" else ""
     return when {
-        abs >= 1_000_000_000L -> "$sign${String.format(Locale.forLanguageTag("id-ID"), "%.1f", abs / 1_000_000_000.0).replace(",0", "")}M"
+        abs >= 999_950_000L -> "$sign${String.format(Locale.forLanguageTag("id-ID"), "%.1f", abs / 1_000_000_000.0).replace(",0", "")}M"
         abs >= 1_000_000L -> "$sign${String.format(Locale.forLanguageTag("id-ID"), "%.1f", abs / 1_000_000.0).replace(",0", "")}jt"
         abs >= 1_000L -> "$sign${abs / 1_000L}rb"
         else -> "${sign}Rp $abs"

@@ -17,6 +17,9 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep class com.txttitle.sakuku.data.remote.** { *; }
+-keep class io.github.jan.supabase.auth.user.** { *; }
+-keep class io.github.jan.supabase.auth.status.** { *; }
+-keep class com.russhwolf.settings.** { *; }
 
 # Room entities and generated database
 -keep class * extends androidx.room.RoomDatabase { *; }

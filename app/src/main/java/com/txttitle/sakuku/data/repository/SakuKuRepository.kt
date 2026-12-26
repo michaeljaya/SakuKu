@@ -52,12 +52,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
@@ -115,6 +118,38 @@ class SakuKuRepository(
 
     fun observeTransaction(id: String): Flow<TransactionWithItems?> = dao.observeByIdWithItems(id)
 
+    private fun parseServerEpochMs(iso: String): Long {
+        return runCatching { OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
+            .recoverCatching { Instant.parse(iso).toEpochMilli() }
+            .getOrDefault(System.currentTimeMillis())
+    }
+
+    private suspend fun wipeLocalUserData() {
+        avatarSignedUrlCache.clear()
+        dao.clearAll()
+        runCatching {
+            File(context.filesDir, "avatars").listFiles()?.forEach { it.delete() }
+        }
+        runCatching {
+            File(context.filesDir, "receipts").listFiles()?.forEach { it.delete() }
+        }
+        prefs.clearAccountSession()
+    }
+
+    private suspend fun prepareSessionForUser(newUid: String?, cleanUsername: String) {
+        val prevUid = prefs.getCurrent().lastUserId
+        if (prevUid != null && newUid != null && prevUid != newUid) {
+            wipeLocalUserData()
+        } else {
+            avatarSignedUrlCache.clear()
+            prefs.updateAvatar(localPath = null, remotePath = null)
+            deleteLegacyAvatarFile()
+        }
+        prefs.setLastUserId(newUid)
+        prefs.updateUsername(cleanUsername)
+        prefs.setGuestMode(false)
+    }
+
     suspend fun signInWithUsername(username: String, password: String): Result<Unit> = runCatching {
         val clean = username.trim().lowercase()
         require(USERNAME_REGEX.matches(clean)) {
@@ -125,11 +160,7 @@ class SakuKuRepository(
             this.email = email
             this.password = password
         }
-        avatarSignedUrlCache.clear()
-        prefs.updateAvatar(localPath = null, remotePath = null)
-        deleteLegacyAvatarFile()
-        prefs.updateUsername(clean)
-        prefs.setGuestMode(false)
+        prepareSessionForUser(currentUserId(), clean)
         syncAll()
     }
 
@@ -190,12 +221,8 @@ class SakuKuRepository(
                 this.email = usernameToSyntheticEmail(clean)
                 this.password = password
             }
-            avatarSignedUrlCache.clear()
-            prefs.updateAvatar(localPath = null, remotePath = null)
-            deleteLegacyAvatarFile()
+            prepareSessionForUser(currentUserId(), clean)
             prefs.updateDisplayName(cleanName)
-            prefs.updateUsername(clean)
-            prefs.setGuestMode(false)
             syncAll()
             SignUpOutcome(
                 message = "Akun berhasil dibuat.",
@@ -212,12 +239,8 @@ class SakuKuRepository(
                     put("username", clean)
                 }
             }
-            avatarSignedUrlCache.clear()
-            prefs.updateAvatar(localPath = null, remotePath = null)
-            deleteLegacyAvatarFile()
+            prepareSessionForUser(currentUserId(), clean)
             prefs.updateDisplayName(cleanName)
-            prefs.updateUsername(clean)
-            prefs.setGuestMode(false)
             if (currentUserId() != null) {
                 syncAll()
                 SignUpOutcome(message = "Akun berhasil dibuat.")
@@ -364,9 +387,20 @@ class SakuKuRepository(
         runCatching {
             val dir = File(context.filesDir, "avatars").apply { mkdirs() }
             val uid = currentUserId()
+            val currentPrefs = prefs.getCurrent()
             val fileKey = uid ?: "guest"
             val outFile = File(dir, "avatar_$fileKey.jpg")
+            val tmpFile = File(dir, "avatar_${fileKey}.tmp")
             deleteLegacyAvatarFile()
+
+            val orientation = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
@@ -378,25 +412,31 @@ class SakuKuRepository(
                 sample *= 2
             }
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+            val decoded = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, opts)
             } ?: error("Gagal membaca gambar profil.")
+            val bitmap = applyExifOrientation(decoded, orientation)
 
             val baos = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
             val bytes = baos.toByteArray()
-            FileOutputStream(outFile).use { it.write(bytes) }
+            FileOutputStream(tmpFile).use { it.write(bytes) }
+            if (tmpFile.exists()) {
+                if (outFile.exists()) outFile.delete()
+                tmpFile.renameTo(outFile)
+            }
+            if (bitmap !== decoded) decoded.recycle()
             bitmap.recycle()
 
-            var remotePath: String? = null
+            var remotePath: String? = currentPrefs.avatarRemotePath
             if (uid != null) {
                 val path = "$uid/avatar.jpg"
                 val uploaded = runCatching {
                     supabase.storage.from("avatars").upload(path = path, data = bytes) { upsert = true }
                     path
                 }.getOrNull()
-                remotePath = uploaded
                 if (uploaded != null) {
+                    remotePath = uploaded
                     pushProfileIfLoggedIn(overrideAvatarPath = uploaded)
                 }
             }
@@ -438,9 +478,9 @@ class SakuKuRepository(
 
     suspend fun signOut() {
         runCatching { supabase.auth.signOut() }
-        avatarSignedUrlCache.clear()
-        deleteLegacyAvatarFile()
-        prefs.clearAccountSession()
+        withContext(Dispatchers.IO) {
+            wipeLocalUserData()
+        }
         WidgetUpdater.refresh(context)
     }
 
@@ -478,7 +518,6 @@ class SakuKuRepository(
     suspend fun setHideBalance(hidden: Boolean) {
         lastLocalPrivacyWriteMs = System.currentTimeMillis()
         prefs.setHideBalance(hidden)
-        WidgetUpdater.refreshNow(context)
         withContext(Dispatchers.IO) {
             val uid = currentUserId() ?: return@withContext
             val ok = runCatching {
@@ -514,6 +553,7 @@ class SakuKuRepository(
         receiptRemotePath: String? = null,
         notificationHash: String? = null,
         items: List<ParsedReceiptItemDtoToSave> = emptyList(),
+        preserveItems: Boolean = false,
     ): String {
         val uid = currentUserId()
         val entity = TransactionEntity(
@@ -544,7 +584,42 @@ class SakuKuRepository(
                 subtotal = it.subtotal.coerceAtLeast(0L),
             )
         }
-        dao.replaceTransactionWithItems(entity, itemEntities)
+        dao.replaceTransactionWithItems(entity, itemEntities, replaceItems = !preserveItems)
+        WidgetUpdater.refresh(context)
+        SyncWorker.enqueue(context)
+        return id
+    }
+
+    suspend fun trySaveNotificationTransaction(
+        judul: String,
+        nominal: Long,
+        tipe: String,
+        kategori: String,
+        kantong: String,
+        tanggalEpochMs: Long,
+        catatan: String?,
+        isPrioritas: Boolean,
+        notificationHash: String,
+    ): String? {
+        val id = UUID.randomUUID().toString()
+        val entity = TransactionEntity(
+            id = id,
+            userId = currentUserId(),
+            judul = judul.trim().take(120),
+            nominal = nominal.coerceAtLeast(1L),
+            tipe = if (tipe == "PEMASUKAN") "PEMASUKAN" else "PENGELUARAN",
+            kategori = kategori,
+            kantong = kantong,
+            tanggalEpochMs = tanggalEpochMs,
+            catatan = catatan?.trim()?.takeIf { it.isNotEmpty() },
+            isPrioritas = if (tipe == "PEMASUKAN") false else isPrioritas,
+            source = TxSource.NOTIFICATION,
+            notificationHash = notificationHash,
+            syncState = SyncState.PENDING_UPSERT,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        val rowId = dao.insertIgnore(entity)
+        if (rowId == -1L) return null
         WidgetUpdater.refresh(context)
         SyncWorker.enqueue(context)
         return id
@@ -560,7 +635,11 @@ class SakuKuRepository(
     suspend fun deleteTransaction(id: String) {
         val uid = currentUserId()
         if (uid == null) {
+            val local = dao.getByIdWithItems(id)?.transaction
             dao.deleteHard(id)
+            local?.receiptLocalPath?.let { path ->
+                runCatching { File(path).takeIf { it.exists() }?.delete() }
+            }
         } else {
             dao.updateSyncState(id, SyncState.PENDING_DELETE)
             SyncWorker.enqueue(context)
@@ -578,9 +657,13 @@ class SakuKuRepository(
         val uid = currentUserId() ?: return@withContext Result.success(Unit)
         syncMutex.withLock {
             runCatching {
+                // Ensure rows tagged with another account can never leak into this account's sync.
+                dao.deleteOtherUsers(uid)
+
                 // 1. Push pending local transactions & deletions
                 val pending = dao.getPendingSync()
                 for (tx in pending) {
+                    if (tx.userId != null && tx.userId != uid) continue
                     if (tx.syncState == SyncState.PENDING_DELETE) {
                         supabase.from("transactions").delete {
                             filter {
@@ -592,45 +675,58 @@ class SakuKuRepository(
                             runCatching { supabase.storage.from("receipts").delete(path) }
                                 .onFailure { Log.w("SakuKuSync", "Receipt delete failed path=$path", it) }
                         }
+                        tx.receiptLocalPath?.let { path ->
+                            runCatching { File(path).takeIf { it.exists() }?.delete() }
+                        }
                         dao.deleteHard(tx.id)
                     } else {
                         var remoteReceipt = tx.receiptRemotePath
+                        var receiptUploadOk = true
                         if (remoteReceipt == null && tx.receiptLocalPath != null) {
                             val file = File(tx.receiptLocalPath)
                             if (file.exists()) {
                                 val storagePath = "$uid/${tx.id}.jpg"
-                                runCatching {
+                                val uploaded = runCatching {
                                     supabase.storage.from("receipts").upload(
                                         path = storagePath,
                                         data = file.readBytes(),
                                     ) { upsert = true }
-                                    remoteReceipt = storagePath
+                                    storagePath
                                 }.onFailure {
                                     Log.w("SakuKuSync", "Receipt upload failed tx=${tx.id}", it)
+                                }.getOrNull()
+                                if (uploaded != null) {
+                                    remoteReceipt = uploaded
+                                    dao.setReceiptRemotePathIfMissing(tx.id, uploaded)
+                                } else {
+                                    receiptUploadOk = false
                                 }
                             }
                         }
 
-                        val dto = RemoteTransactionDto(
-                            id = tx.id,
-                            userId = uid,
-                            judul = tx.judul,
-                            nominal = tx.nominal,
-                            tipe = tx.tipe,
-                            kategori = tx.kategori,
-                            kantong = tx.kantong,
-                            tanggal = Instant.ofEpochMilli(tx.tanggalEpochMs).toString(),
-                            catatan = tx.catatan,
-                            isPrioritas = tx.isPrioritas,
-                            source = tx.source,
-                            receiptPath = remoteReceipt,
-                            notificationHash = tx.notificationHash,
-                        )
-                        supabase.from("transactions").upsert(dto)
+                        // Explicit JsonObject ensures default/null values (catatan=null, is_prioritas=false, etc.)
+                        // always overwrite stale values on Supabase regardless of encodeDefaults config.
+                        val txPayload = buildJsonObject {
+                            put("id", tx.id)
+                            put("user_id", uid)
+                            put("judul", tx.judul)
+                            put("nominal", tx.nominal)
+                            put("tipe", tx.tipe)
+                            put("kategori", tx.kategori)
+                            put("kantong", tx.kantong)
+                            put("tanggal", Instant.ofEpochMilli(tx.tanggalEpochMs).toString())
+                            if (tx.catatan != null) put("catatan", tx.catatan) else put("catatan", JsonNull)
+                            put("is_prioritas", tx.isPrioritas)
+                            put("source", tx.source)
+                            if (remoteReceipt != null) put("receipt_path", remoteReceipt) else put("receipt_path", JsonNull)
+                            if (tx.notificationHash != null) put("notification_hash", tx.notificationHash) else put("notification_hash", JsonNull)
+                        }
+                        supabase.from("transactions").upsert(txPayload)
 
                         val localItems = dao.getItemsFor(tx.id)
+                        var itemsSyncOk = true
                         if (localItems.isNotEmpty()) {
-                            runCatching {
+                            val cleared = runCatching {
                                 supabase.from("transaction_items").delete {
                                     filter {
                                         eq("transaction_id", tx.id)
@@ -639,122 +735,142 @@ class SakuKuRepository(
                                 }
                             }.onFailure {
                                 Log.w("SakuKuSync", "Clear old remote items failed tx=${tx.id}", it)
+                            }.isSuccess
+                            val remoteItemsPayload = buildJsonArray {
+                                localItems.forEach { item ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", item.id)
+                                            put("transaction_id", tx.id)
+                                            put("user_id", uid)
+                                            put("nama", item.nama.take(80))
+                                            put("qty", if (item.qty.isFinite() && item.qty > 0.0) item.qty else 1.0)
+                                            put("harga", item.harga.coerceAtLeast(0L))
+                                            put("subtotal", item.subtotal.coerceAtLeast(0L))
+                                        },
+                                    )
+                                }
                             }
-                            val remoteItems = localItems.map { item ->
-                                RemoteTransactionItemDto(
-                                    id = item.id,
-                                    transactionId = tx.id,
-                                    userId = uid,
-                                    nama = item.nama.take(80),
-                                    qty = if (item.qty.isFinite() && item.qty > 0.0) item.qty else 1.0,
-                                    harga = item.harga.coerceAtLeast(0L),
-                                    subtotal = item.subtotal.coerceAtLeast(0L),
-                                )
-                            }
-                            runCatching {
-                                supabase.from("transaction_items").upsert(remoteItems)
+                            val upserted = runCatching {
+                                supabase.from("transaction_items").upsert(remoteItemsPayload)
                             }.onFailure {
                                 Log.w("SakuKuSync", "Remote items upsert failed tx=${tx.id}", it)
-                            }
+                            }.isSuccess
+                            itemsSyncOk = cleared && upserted
                         }
 
-                        dao.upsert(
-                            tx.copy(
-                                userId = uid,
-                                receiptRemotePath = remoteReceipt,
-                                syncState = SyncState.SYNCED,
-                                updatedAtEpochMs = System.currentTimeMillis(),
-                            ),
-                        )
+                        // Only mark SYNCED when upload + items succeeded AND the local row wasn't edited concurrently.
+                        if (receiptUploadOk && itemsSyncOk) {
+                            dao.markSyncedIfUnchanged(
+                                id = tx.id,
+                                uid = uid,
+                                remoteReceipt = remoteReceipt,
+                                now = System.currentTimeMillis(),
+                                expectedUpdatedAt = tx.updatedAtEpochMs,
+                            )
+                        }
                     }
                 }
 
-                // 2. Pull remote profile
+                // 2. Pull remote profile (distinguish network failure from empty row list!)
                 val remoteProfiles = runCatching {
                     supabase.from("profiles").select {
                         filter { eq("id", uid) }
                     }.decodeList<RemoteProfileDto>()
-                }.getOrDefault(emptyList())
-                val rp = remoteProfiles.firstOrNull()
-                if (rp != null) {
-                    val localPrefs = prefs.getCurrent()
-                    val now = System.currentTimeMillis()
-                    val keepLocalDark = (now - lastLocalThemeWriteMs) < 8_000L
-                    val keepLocalHide = (now - lastLocalPrivacyWriteMs) < 8_000L
-                    prefs.applyRemoteProfile(
-                        displayName = rp.displayName,
-                        username = rp.username.orEmpty(),
-                        avatarPath = rp.avatarPath,
-                        defaultKantong = rp.defaultKantong,
-                        batasPengeluaran = rp.batasPengeluaran,
-                        darkMode = if (keepLocalDark) localPrefs.darkMode else rp.darkMode,
-                        hideBalance = if (keepLocalHide) localPrefs.hideBalance else rp.hideBalance,
-                        notifReaderEnabled = rp.notifReaderEnabled,
-                    )
-                } else {
-                    pushProfileIfLoggedIn()
+                }.onFailure {
+                    Log.w("SakuKuSync", "Profile pull failed", it)
+                }.getOrNull()
+                if (remoteProfiles != null) {
+                    val rp = remoteProfiles.firstOrNull()
+                    if (rp != null) {
+                        val localPrefs = prefs.getCurrent()
+                        val now = System.currentTimeMillis()
+                        val keepLocalDark = (now - lastLocalThemeWriteMs) < 8_000L
+                        val keepLocalHide = (now - lastLocalPrivacyWriteMs) < 8_000L
+                        prefs.applyRemoteProfile(
+                            displayName = rp.displayName,
+                            username = rp.username.orEmpty(),
+                            avatarPath = rp.avatarPath,
+                            defaultKantong = rp.defaultKantong,
+                            batasPengeluaran = rp.batasPengeluaran,
+                            darkMode = if (keepLocalDark) localPrefs.darkMode else rp.darkMode,
+                            hideBalance = if (keepLocalHide) localPrefs.hideBalance else rp.hideBalance,
+                            notifReaderEnabled = rp.notifReaderEnabled,
+                        )
+                    } else {
+                        pushProfileIfLoggedIn()
+                    }
                 }
 
-                // 3. Pull remote transactions & items
+                // 3. Pull remote transactions & items without clobbering concurrent local changes
                 val remoteTxs = supabase.from("transactions").select {
                     filter { eq("user_id", uid) }
                 }.decodeList<RemoteTransactionDto>()
 
-                val keepIds = remoteTxs.map { it.id }
+                val keepIdSet = remoteTxs.map { it.id }.toSet()
+                val pendingIds = dao.getPendingSync().map { it.id }.toSet()
                 val existingLocal = dao.getAllVisible().associateBy { it.id }
 
-                val entities = remoteTxs.map { r ->
-                    val epoch = runCatching { Instant.parse(r.tanggal).toEpochMilli() }
-                        .getOrDefault(System.currentTimeMillis())
-                    val oldLocal = existingLocal[r.id]
-                    TransactionEntity(
-                        id = r.id,
-                        userId = r.userId,
-                        judul = r.judul,
-                        nominal = r.nominal,
-                        tipe = r.tipe,
-                        kategori = r.kategori,
-                        kantong = r.kantong,
-                        tanggalEpochMs = epoch,
-                        catatan = r.catatan,
-                        isPrioritas = r.isPrioritas,
-                        source = r.source,
-                        receiptLocalPath = oldLocal?.receiptLocalPath,
-                        receiptRemotePath = r.receiptPath,
-                        notificationHash = r.notificationHash,
-                        syncState = SyncState.SYNCED,
-                        updatedAtEpochMs = System.currentTimeMillis(),
-                    )
+                val safeEntities = remoteTxs
+                    .filterNot { it.id in pendingIds }
+                    .map { r ->
+                        val epoch = parseServerEpochMs(r.tanggal)
+                        val oldLocal = existingLocal[r.id]
+                        TransactionEntity(
+                            id = r.id,
+                            userId = r.userId,
+                            judul = r.judul,
+                            nominal = r.nominal,
+                            tipe = r.tipe,
+                            kategori = r.kategori,
+                            kantong = r.kantong,
+                            tanggalEpochMs = epoch,
+                            catatan = r.catatan,
+                            isPrioritas = r.isPrioritas,
+                            source = r.source,
+                            receiptLocalPath = oldLocal?.receiptLocalPath,
+                            receiptRemotePath = r.receiptPath,
+                            notificationHash = r.notificationHash,
+                            syncState = SyncState.SYNCED,
+                            updatedAtEpochMs = System.currentTimeMillis(),
+                        )
+                    }
+
+                if (safeEntities.isNotEmpty()) {
+                    dao.upsertAll(safeEntities)
                 }
 
-                if (keepIds.isEmpty()) {
-                    dao.deleteAllSynced()
-                } else {
-                    dao.upsertAll(entities)
-                    dao.deleteSyncedNotIn(keepIds)
+                val staleSyncedIds = dao.getSyncedIds().filterNot { it in keepIdSet || it in pendingIds }
+                staleSyncedIds.chunked(500).forEach { chunk ->
+                    dao.deleteSyncedByIds(chunk)
                 }
 
                 val remoteItems = runCatching {
                     supabase.from("transaction_items").select {
                         filter { eq("user_id", uid) }
                     }.decodeList<RemoteTransactionItemDto>()
-                }.getOrDefault(emptyList())
+                }.onFailure {
+                    Log.w("SakuKuSync", "Transaction items pull failed", it)
+                }.getOrNull()
 
-                remoteItems.groupBy { it.transactionId }.forEach { (txId, items) ->
-                    if (existingLocal.containsKey(txId) || txId in keepIds) {
-                        dao.deleteItemsFor(txId)
-                        dao.insertItems(
-                            items.map {
-                                TransactionItemEntity(
-                                    id = it.id,
-                                    transactionId = it.transactionId,
-                                    nama = it.nama,
-                                    qty = it.qty,
-                                    harga = it.harga,
-                                    subtotal = it.subtotal,
-                                )
-                            },
-                        )
+                if (remoteItems != null) {
+                    val remoteItemsByTx = remoteItems.groupBy { it.transactionId }
+                    remoteItemsByTx.forEach { (txId, items) ->
+                        if (txId !in pendingIds && (existingLocal.containsKey(txId) || txId in keepIdSet)) {
+                            dao.deleteItemsFor(txId)
+                            dao.insertItems(
+                                items.map {
+                                    TransactionItemEntity(
+                                        id = it.id,
+                                        transactionId = it.transactionId,
+                                        nama = it.nama,
+                                        qty = it.qty,
+                                        harga = it.harga,
+                                        subtotal = it.subtotal,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -770,20 +886,19 @@ class SakuKuRepository(
         val uid = currentUserId() ?: return
         val p = prefs.getCurrent()
         val avatarValue = overrideAvatarPath ?: p.avatarRemotePath
+        val payload = buildJsonObject {
+            put("id", uid)
+            put("display_name", p.displayName)
+            if (p.username.isNotBlank()) put("username", p.username) else put("username", JsonNull)
+            if (!avatarValue.isNullOrBlank()) put("avatar_path", avatarValue) else put("avatar_path", JsonNull)
+            put("default_kantong", p.defaultKantong)
+            put("batas_pengeluaran", p.batasPengeluaran.coerceAtLeast(0L))
+            put("dark_mode", p.darkMode)
+            put("hide_balance", p.hideBalance)
+            put("notif_reader_enabled", p.notifReaderEnabled)
+        }
         runCatching {
-            supabase.from("profiles").upsert(
-                RemoteProfileDto(
-                    id = uid,
-                    displayName = p.displayName,
-                    username = p.username.takeIf { it.isNotBlank() },
-                    avatarPath = avatarValue?.takeIf { it.isNotBlank() },
-                    defaultKantong = p.defaultKantong,
-                    batasPengeluaran = p.batasPengeluaran,
-                    darkMode = p.darkMode,
-                    hideBalance = p.hideBalance,
-                    notifReaderEnabled = p.notifReaderEnabled,
-                ),
-            )
+            supabase.from("profiles").upsert(payload)
         }.onFailure {
             Log.w("SakuKuProfile", "Failed to upsert profile", it)
         }
@@ -791,7 +906,7 @@ class SakuKuRepository(
 
     suspend fun compressAndCacheReceipt(sourceUri: Uri): File = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "receipts").apply { mkdirs() }
-        val outFile = File(dir, "rcpt_${System.currentTimeMillis()}.jpg")
+        val outFile = File(dir, "rcpt_${UUID.randomUUID()}.jpg")
 
         val orientation = runCatching {
             context.contentResolver.openInputStream(sourceUri)?.use { stream ->
@@ -971,17 +1086,17 @@ class SakuKuRepository(
             json.decodeFromString(ParseVoiceResponse.serializer(), response.bodyAsText())
         }.getOrNull()
 
-        val txs = remoteResult?.transactions
-        if (!txs.isNullOrEmpty()) {
+        val validRemoteTxs = remoteResult?.transactions?.filter { it.nominal > 0L }.orEmpty()
+        if (validRemoteTxs.isNotEmpty()) {
             VoiceParseOutcome(
-                mode = remoteResult.mode,
-                warning = null,
-                transactions = txs,
+                mode = remoteResult!!.mode,
+                warning = sanitizeServerWarning(remoteResult.warning),
+                transactions = validRemoteTxs,
             )
         } else {
             VoiceParseOutcome(
                 mode = "fallback",
-                warning = localFeedback.warning,
+                warning = localFeedback.warning ?: sanitizeServerWarning(remoteResult?.warning),
                 transactions = localFeedback.transactions,
             )
         }
@@ -1014,7 +1129,11 @@ class SakuKuRepository(
                     error.message.orEmpty()
                 raw.contains("new password should be different") ->
                     "Password baru harus berbeda dari password sebelumnya."
-                raw.contains("email_address_invalid") || raw.contains("is invalid") ->
+                raw.contains("email_address_invalid") ||
+                    raw.contains("email is invalid") ||
+                    raw.contains("password is invalid") ||
+                    raw.contains("token is invalid") ||
+                    raw.contains("input is invalid") ->
                     "Pendaftaran username belum terhubung ke server. Coba lagi sebentar."
                 raw.contains("over_email_send_rate_limit") || raw.contains("rate limit") || raw.contains("too many requests") ->
                     "Terlalu banyak percobaan. Coba lagi beberapa menit lagi."

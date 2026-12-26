@@ -219,6 +219,45 @@ class ParserUnitTest {
     }
 
     @Test
+    fun voiceParser_handlesCurrencyPrefixWithoutSpaceAndCommaAmounts() {
+        val gopay = VoiceTextParser.parseWithFeedback("beli makan Rp500.000 pakai go-pay")
+        assertNull(gopay.warning)
+        assertEquals(1, gopay.transactions.size)
+        assertEquals(500_000L, gopay.transactions[0].nominal)
+        assertEquals("PENGELUARAN", gopay.transactions[0].tipe)
+        assertEquals("Makan & Minum", gopay.transactions[0].kategori)
+        assertEquals("GoPay", gopay.transactions[0].kantong)
+        assertEquals("Beli makan", gopay.transactions[0].judul)
+
+        val dotAndDash = VoiceTextParser.parse("bayar kos Rp.1.500.000,- bca")
+        assertEquals(1, dotAndDash.size)
+        assertEquals(1_500_000L, dotAndDash[0].nominal)
+        assertEquals("Bank BCA", dotAndDash[0].kantong)
+
+        val rpShort = VoiceTextParser.parse("jajan Rp25rb ovo")
+        assertEquals(1, rpShort.size)
+        assertEquals(25_000L, rpShort[0].nominal)
+        assertEquals("OVO", rpShort[0].kantong)
+
+        val commaDecimalJt = VoiceTextParser.parse("gaji Rp3,5jt mandiri")
+        assertEquals(1, commaDecimalJt.size)
+        assertEquals(3_500_000L, commaDecimalJt[0].nominal)
+        assertEquals("PEMASUKAN", commaDecimalJt[0].tipe)
+        assertEquals("Mandiri", commaDecimalJt[0].kantong)
+
+        val commaThousands = VoiceTextParser.parse("beli makan Rp15,000 go-pay")
+        assertEquals(1, commaThousands.size)
+        assertEquals(15_000L, commaThousands[0].nominal)
+        assertEquals("GoPay", commaThousands[0].kantong)
+
+        val idrDecimals = VoiceTextParser.parse("terima transfer IDR500.000,00 seabank")
+        assertEquals(1, idrDecimals.size)
+        assertEquals(500_000L, idrDecimals[0].nominal)
+        assertEquals("PEMASUKAN", idrDecimals[0].tipe)
+        assertEquals("SeaBank", idrDecimals[0].kantong)
+    }
+
+    @Test
     fun receiptParser_parsesPhysicalThermalTwoLineItemsAndIgnoresGoFoodFooter() {
         val thermal = """
             MIRAI Ramen dan Udon
@@ -422,5 +461,158 @@ class ParserUnitTest {
         assertNotNull(SecurityUtils.validateNewPassword("12345", "12345"))
         assertNotNull(SecurityUtils.validateNewPassword("abcdef", "abcdeg"))
         assertNull(SecurityUtils.validateNewPassword("rahasia123", "rahasia123"))
+    }
+
+    @Test
+    fun notificationParser_filtersFailedPendingAndPrioritizesTxAmountOverBalance() {
+        val allowed = setOf("com.bca", "com.gojek.app", "id.dana")
+        val now = 1_765_000_000_000L
+
+        assertNull(
+            NotificationParser.parse(
+                packageName = "com.bca",
+                title = "myBCA",
+                body = "Pembayaran QRIS Rp 150.000 gagal karena saldo kurang",
+                postTimeMs = now,
+                allowedPackages = allowed,
+            ),
+        )
+        assertNull(
+            NotificationParser.parse(
+                packageName = "id.dana",
+                title = "DANA",
+                body = "Pembayaran Rp 75.000 menunggu pembayaran sebelum jatuh tempo",
+                postTimeMs = now,
+                allowedPackages = allowed,
+            ),
+        )
+
+        val withBalance = NotificationParser.parse(
+            packageName = "com.bca",
+            title = "m-BCA",
+            body = "Sisa saldo Rp 2.000.000 setelah bayar Rp 50.000 berhasil di Warteg",
+            postTimeMs = now,
+            allowedPackages = allowed,
+        )
+        assertNotNull(withBalance)
+        assertEquals(50_000L, withBalance!!.nominal)
+        assertEquals("PENGELUARAN", withBalance.tipe)
+
+        val refundTx = NotificationParser.parse(
+            packageName = "com.gojek.app",
+            title = "GoPay",
+            body = "Refund pembayaran QRIS Rp 35.000 diterima",
+            postTimeMs = now,
+            allowedPackages = allowed,
+        )
+        assertNotNull(refundTx)
+        assertEquals("PEMASUKAN", refundTx!!.tipe)
+        assertEquals(35_000L, refundTx.nominal)
+
+        val discountPaid = NotificationParser.parse(
+            packageName = "com.gojek.app",
+            title = "GoPay",
+            body = "Pembayaran Rp 45.000 dengan diskon Rp 5.000 berhasil di Kopi",
+            postTimeMs = now + 180_000L,
+            allowedPackages = allowed,
+        )
+        assertNotNull(discountPaid)
+        assertEquals(45_000L, discountPaid!!.nominal)
+        assertEquals("PENGELUARAN", discountPaid.tipe)
+    }
+
+    @Test
+    fun voiceParser_handlesQuantitiesAndCompoundSpokenAmounts() {
+        val qtyAndPrice = VoiceTextParser.parse("beli 2 ayam geprek 30.000 gopay")
+        assertEquals(1, qtyAndPrice.size)
+        assertEquals(30_000L, qtyAndPrice[0].nominal)
+        assertEquals("Makan & Minum", qtyAndPrice[0].kategori)
+        assertEquals("GoPay", qtyAndPrice[0].kantong)
+
+        val qtyAndRp = VoiceTextParser.parse("beli 3 tiket Rp 150.000 bca")
+        assertEquals(1, qtyAndRp.size)
+        assertEquals(150_000L, qtyAndRp[0].nominal)
+        assertEquals("Bank BCA", qtyAndRp[0].kantong)
+
+        val compound1 = VoiceTextParser.parse("belanja seratus lima puluh ribu tunai")
+        assertEquals(1, compound1.size)
+        assertEquals(150_000L, compound1[0].nominal)
+
+        val compound2 = VoiceTextParser.parse("gaji satu juta lima ratus ribu mandiri")
+        assertEquals(1, compound2.size)
+        assertEquals(1_500_000L, compound2[0].nominal)
+        assertEquals("PEMASUKAN", compound2[0].tipe)
+        assertEquals("Mandiri", compound2[0].kantong)
+    }
+
+    @Test
+    fun receiptParser_handlesOneDigitDecimalsWordBoundariesAndVolumeUnits() {
+        assertEquals(50_000L, ReceiptTextParser.parseIndoAmount("50.000,5"))
+        assertEquals(12L, ReceiptTextParser.parseIndoAmount("12.5"))
+
+        val aqua = ReceiptTextParser.parse(
+            """
+            WARUNG BERKAH
+            Aqua 600 ml 1 x 5000 5.000
+            Pajak 10% 500
+            Total 5.500
+            Bayar Kartu Kredit 5.500
+            """.trimIndent(),
+            "Tunai",
+        )
+        assertEquals("PENGELUARAN", aqua.tipe)
+        assertFalse(aqua.kategori == "Hiburan")
+        assertFalse(aqua.kategori == "Tagihan")
+        assertFalse(aqua.isPrioritas)
+        assertEquals(5_500L, aqua.nominal)
+
+        val pakaian = ReceiptTextParser.parse(
+            """
+            Toko Pakaian Anak BPJS
+            Kaos XL 1 x 50000 50.000
+            Total 50.000
+            """.trimIndent(),
+            "Tunai",
+        )
+        assertFalse(pakaian.judul.equals("KAI", ignoreCase = true))
+        assertFalse(pakaian.judul.equals("BP", ignoreCase = true))
+        assertFalse(pakaian.judul.equals("XL", ignoreCase = true))
+    }
+
+    @Test
+    fun formatUtils_cleanInputDigitsAndPasswordByteLimit() {
+        assertEquals("150000", com.txttitle.sakuku.ui.components.FormatUtils.cleanInputDigits("150.000,00"))
+        assertEquals("50", com.txttitle.sakuku.ui.components.FormatUtils.cleanInputDigits("50.00"))
+        assertEquals("25000", com.txttitle.sakuku.ui.components.FormatUtils.cleanInputDigits("Rp 25.000"))
+
+        val emojiLongPass = "a".repeat(60) + "😀".repeat(4) // 68 chars, 76 UTF-8 bytes
+        assertNotNull(SecurityUtils.validateNewPassword(emojiLongPass, emojiLongPass))
+    }
+
+    @Test
+    fun formatUtils_periodsForTransactionsShowsOnlyActiveMonths() {
+        val current = com.txttitle.sakuku.ui.components.FormatUtils.currentMonthPeriod()
+        val onlyCurrent = com.txttitle.sakuku.ui.components.FormatUtils.periodsForTransactions(emptyList())
+        assertEquals(1, onlyCurrent.size)
+        assertEquals(current.key, onlyCurrent[0].key)
+
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.OCTOBER, 12, 10, 0, 0)
+        }
+        val oldTx = com.txttitle.sakuku.data.local.TransactionEntity(
+            id = "tx-1",
+            judul = "Kopi",
+            nominal = 25_000L,
+            tipe = "PENGELUARAN",
+            kategori = "Makan & Minum",
+            kantong = "Tunai",
+            tanggalEpochMs = cal.timeInMillis,
+        )
+        val withOld = com.txttitle.sakuku.ui.components.FormatUtils.periodsForTransactions(listOf(oldTx))
+        assertTrue(withOld.any { it.key == current.key })
+        assertTrue(withOld.any { it.key == "2026-10" })
+        assertTrue(withOld.any { it.key == "ALL" })
+        assertFalse(withOld.any { it.key == "2026-11" })
+        assertFalse(withOld.any { it.key == "2026-09" })
     }
 }

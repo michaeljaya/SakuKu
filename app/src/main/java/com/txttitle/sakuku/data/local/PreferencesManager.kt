@@ -10,12 +10,14 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.sakuKuDataStore: DataStore<Preferences> by preferencesDataStore(name = "sakuku_v2_prefs")
 
 data class UserPrefs(
+    val lastUserId: String? = null,
     val displayName: String = "",
     val username: String = "",
     val avatarLocalPath: String? = null,
@@ -24,6 +26,7 @@ data class UserPrefs(
     val batasPengeluaran: Long = 0L,
     val darkMode: Boolean = false,
     val hideBalance: Boolean = false,
+    val widgetHideBalance: Boolean = false,
     val notifReaderEnabled: Boolean = false,
     val notifAutoSave: Boolean = true,
     val allowedNotifApps: Set<String> = DEFAULT_PAYMENT_PACKAGES,
@@ -79,6 +82,7 @@ val KATEGORI_PEMASUKAN = listOf(
 
 class PreferencesManager(private val context: Context) {
     private object Keys {
+        val LAST_USER_ID = stringPreferencesKey("last_user_id")
         val DISPLAY_NAME = stringPreferencesKey("user_display_name")
         val USERNAME = stringPreferencesKey("user_username")
         val AVATAR_LOCAL_PATH = stringPreferencesKey("avatar_local_path")
@@ -87,6 +91,7 @@ class PreferencesManager(private val context: Context) {
         val BATAS_PENGELUARAN = longPreferencesKey("batas_pengeluaran")
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val HIDE_BALANCE = booleanPreferencesKey("hide_balance")
+        val WIDGET_HIDE_BALANCE = booleanPreferencesKey("widget_hide_balance")
         val NOTIF_READER_ENABLED = booleanPreferencesKey("notif_reader_enabled")
         val NOTIF_AUTO_SAVE = booleanPreferencesKey("notif_auto_save")
         val ALLOWED_NOTIF_APPS = stringSetPreferencesKey("allowed_notif_apps")
@@ -94,8 +99,14 @@ class PreferencesManager(private val context: Context) {
         val GUEST_MODE = booleanPreferencesKey("guest_mode")
     }
 
-    val prefsFlow: Flow<UserPrefs> = context.sakuKuDataStore.data.map { p ->
+    val prefsFlow: Flow<UserPrefs> = context.sakuKuDataStore.data
+        .catch { err ->
+            if (err is java.io.IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
+            else throw err
+        }
+        .map { p ->
         UserPrefs(
+            lastUserId = p[Keys.LAST_USER_ID]?.takeIf { it.isNotBlank() },
             displayName = p[Keys.DISPLAY_NAME] ?: "",
             username = p[Keys.USERNAME] ?: "",
             avatarLocalPath = p[Keys.AVATAR_LOCAL_PATH]?.takeIf { it.isNotBlank() },
@@ -104,6 +115,7 @@ class PreferencesManager(private val context: Context) {
             batasPengeluaran = p[Keys.BATAS_PENGELUARAN] ?: 0L,
             darkMode = p[Keys.DARK_MODE] ?: false,
             hideBalance = p[Keys.HIDE_BALANCE] ?: false,
+            widgetHideBalance = p[Keys.WIDGET_HIDE_BALANCE] ?: false,
             notifReaderEnabled = p[Keys.NOTIF_READER_ENABLED] ?: false,
             notifAutoSave = p[Keys.NOTIF_AUTO_SAVE] ?: true,
             allowedNotifApps = p[Keys.ALLOWED_NOTIF_APPS] ?: DEFAULT_PAYMENT_PACKAGES,
@@ -131,8 +143,8 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun updatePreferences(defaultKantong: String, batasPengeluaran: Long) {
         context.sakuKuDataStore.edit {
-            it[Keys.DEFAULT_KANTONG] = defaultKantong
-            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran.coerceAtLeast(0L)
+            it[Keys.DEFAULT_KANTONG] = if (defaultKantong in KANTONG_LIST) defaultKantong else "Tunai"
+            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran.coerceAtLeast(0L).coerceAtLeast(0L)
         }
     }
 
@@ -142,6 +154,10 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setHideBalance(hidden: Boolean) {
         context.sakuKuDataStore.edit { it[Keys.HIDE_BALANCE] = hidden }
+    }
+
+    suspend fun setWidgetHideBalance(hidden: Boolean) {
+        context.sakuKuDataStore.edit { it[Keys.WIDGET_HIDE_BALANCE] = hidden }
     }
 
     suspend fun setNotifReader(enabled: Boolean) {
@@ -164,12 +180,26 @@ class PreferencesManager(private val context: Context) {
         context.sakuKuDataStore.edit { it[Keys.GUEST_MODE] = guest }
     }
 
+    suspend fun setLastUserId(uid: String?) {
+        context.sakuKuDataStore.edit {
+            if (!uid.isNullOrBlank()) it[Keys.LAST_USER_ID] = uid else it.remove(Keys.LAST_USER_ID)
+        }
+    }
+
     suspend fun clearAccountSession() {
         context.sakuKuDataStore.edit {
+            it.remove(Keys.LAST_USER_ID)
             it.remove(Keys.DISPLAY_NAME)
             it.remove(Keys.USERNAME)
             it.remove(Keys.AVATAR_LOCAL_PATH)
             it.remove(Keys.AVATAR_REMOTE_PATH)
+            it.remove(Keys.DEFAULT_KANTONG)
+            it.remove(Keys.BATAS_PENGELUARAN)
+            it.remove(Keys.HIDE_BALANCE)
+            it.remove(Keys.WIDGET_HIDE_BALANCE)
+            it.remove(Keys.NOTIF_READER_ENABLED)
+            it.remove(Keys.NOTIF_AUTO_SAVE)
+            it.remove(Keys.ALLOWED_NOTIF_APPS)
             it.remove(Keys.LAST_SYNC_MS)
             it[Keys.GUEST_MODE] = false
         }
@@ -199,8 +229,8 @@ class PreferencesManager(private val context: Context) {
                 it.remove(Keys.AVATAR_REMOTE_PATH)
                 it.remove(Keys.AVATAR_LOCAL_PATH)
             }
-            it[Keys.DEFAULT_KANTONG] = defaultKantong
-            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran
+            it[Keys.DEFAULT_KANTONG] = if (defaultKantong in KANTONG_LIST) defaultKantong else "Tunai"
+            it[Keys.BATAS_PENGELUARAN] = batasPengeluaran.coerceAtLeast(0L)
             it[Keys.DARK_MODE] = darkMode
             it[Keys.HIDE_BALANCE] = hideBalance
             it[Keys.NOTIF_READER_ENABLED] = notifReaderEnabled

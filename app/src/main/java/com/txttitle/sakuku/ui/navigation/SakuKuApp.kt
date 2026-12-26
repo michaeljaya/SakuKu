@@ -1,5 +1,6 @@
 package com.txttitle.sakuku.ui.navigation
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -86,8 +87,8 @@ object SakuKuRoutes {
     const val EDIT = "edit/{id}"
     const val SCAN = "scan"
 
-    fun detail(id: String) = "detail/$id"
-    fun edit(id: String) = "edit/$id"
+    fun detail(id: String) = "detail/${Uri.encode(id)}"
+    fun edit(id: String) = "edit/${Uri.encode(id)}"
 
     fun tabOrder(route: String?): Int = when (route) {
         BERANDA -> 0
@@ -117,15 +118,14 @@ fun SakuKuApp(
 
     var showPeriodPicker by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
-    val skipSplash = remember {
-        viewModel.hasShownSplash || sharedImageUri != null || !deepLinkRoute.isNullOrBlank() || !deepLinkTxId.isNullOrBlank()
-    }
+    val skipSplash = remember { viewModel.hasShownSplash }
     var splashDone by remember { mutableStateOf(skipSplash) }
+    var authOpenedManually by remember { mutableStateOf(false) }
     var pendingTabIndex by remember { mutableStateOf<Int?>(null) }
     val startRoute = remember {
         if (!skipSplash) {
             SakuKuRoutes.SPLASH
-        } else if (state.isLoggedIn || state.prefs.guestMode) {
+        } else if (state.isLoggedIn || state.hasSavedSession || state.prefs.guestMode) {
             SakuKuRoutes.BERANDA
         } else {
             SakuKuRoutes.AUTH
@@ -158,8 +158,10 @@ fun SakuKuApp(
         }
     }
 
-    LaunchedEffect(splashDone, deepLinkRoute, deepLinkTxId, sharedImageUri) {
-        if (!splashDone) return@LaunchedEffect
+    val canAccessApp = state.isLoggedIn || state.hasSavedSession || state.prefs.guestMode
+
+    LaunchedEffect(splashDone, canAccessApp, deepLinkRoute, deepLinkTxId, sharedImageUri) {
+        if (!splashDone || !canAccessApp) return@LaunchedEffect
         when {
             sharedImageUri != null -> {
                 navController.navigate(SakuKuRoutes.SCAN) { launchSingleTop = true }
@@ -184,11 +186,14 @@ fun SakuKuApp(
     val showBottomDock = SakuKuRoutes.tabOrder(currentRoute) >= 0
 
     LaunchedEffect(currentRoute) {
-        val currentIdx = tabRoutes.indexOf(currentRoute)
-        if (currentIdx >= 0 && pendingTabIndex == currentIdx) {
-            pendingTabIndex = null
-        } else if (currentIdx < 0) {
-            pendingTabIndex = null
+        pendingTabIndex = null
+    }
+
+    LaunchedEffect(currentRoute, state.isLoggedIn, authOpenedManually) {
+        if (currentRoute == SakuKuRoutes.AUTH && state.isLoggedIn && !authOpenedManually) {
+            navController.navigate(SakuKuRoutes.BERANDA) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
         }
     }
 
@@ -259,11 +264,12 @@ fun SakuKuApp(
             ) {
                 composable(SakuKuRoutes.SPLASH) {
                     SplashScreen(
+                        awaitSessionReady = { viewModel.awaitSessionDecision() },
                         onFinished = {
                             viewModel.markSplashShown()
                             splashDone = true
                             val latest = viewModel.uiState.value
-                            val target = if (latest.isLoggedIn || latest.prefs.guestMode) {
+                            val target = if (latest.isLoggedIn || latest.hasSavedSession || latest.prefs.guestMode) {
                                 SakuKuRoutes.BERANDA
                             } else {
                                 SakuKuRoutes.AUTH
@@ -277,28 +283,31 @@ fun SakuKuApp(
 
                 composable(SakuKuRoutes.AUTH) {
                     AuthScreen(
-                        isLoading = state.isSyncing,
+                        isLoading = state.isAuthLoading,
                         onSignIn = { username, password, onErr ->
                             viewModel.signInWithUsername(
                                 username = username,
                                 password = password,
                                 onSuccess = {
+                                    authOpenedManually = false
                                     navController.navigate(SakuKuRoutes.BERANDA) {
-                                        popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
+                                        popUpTo(navController.graph.id) { inclusive = true }
                                     }
                                 },
                                 onError = onErr,
                             )
                         },
                         onSignUp = { name, username, password, onOk, onErr ->
+                            authOpenedManually = true
                             viewModel.signUpWithUsername(
                                 displayName = name,
                                 username = username,
                                 password = password,
                                 onSuccess = { msg, recoveryCode ->
                                     if (viewModel.uiState.value.isLoggedIn && recoveryCode == null) {
+                                        authOpenedManually = false
                                         navController.navigate(SakuKuRoutes.BERANDA) {
-                                            popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
+                                            popUpTo(navController.graph.id) { inclusive = true }
                                         }
                                     } else {
                                         onOk(msg, recoveryCode)
@@ -308,8 +317,9 @@ fun SakuKuApp(
                             )
                         },
                         onEnterApp = {
+                            authOpenedManually = false
                             navController.navigate(SakuKuRoutes.BERANDA) {
-                                popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
                             }
                         },
                         onChangePassword = { username, oldPass, newPass, onOk, onErr ->
@@ -332,8 +342,9 @@ fun SakuKuApp(
                         },
                         onContinueGuest = {
                             viewModel.continueAsGuest {
+                                authOpenedManually = false
                                 navController.navigate(SakuKuRoutes.BERANDA) {
-                                    popUpTo(SakuKuRoutes.AUTH) { inclusive = true }
+                                    popUpTo(navController.graph.id) { inclusive = true }
                                 }
                             }
                         },
@@ -373,7 +384,7 @@ fun SakuKuApp(
                         bottomContentPadding = bottomDockClearance,
                         onOpenScan = { navController.navigate(SakuKuRoutes.SCAN) },
                         onOpenVoice = { showVoiceSheet = true },
-                        onSave = { judul, nominal, tipe, kategori, kantong, catatan, isPrioritas ->
+                        onSave = { judul, nominal, tipe, kategori, kantong, catatan, isPrioritas, onCommitted ->
                             viewModel.saveTransaction(
                                 judul = judul,
                                 nominal = nominal,
@@ -383,7 +394,10 @@ fun SakuKuApp(
                                 catatan = catatan,
                                 isPrioritas = isPrioritas,
                                 source = TxSource.MANUAL,
-                                onDone = { navigateTab(navController, SakuKuRoutes.BERANDA) },
+                                onDone = {
+                                    onCommitted()
+                                    navigateTab(navController, SakuKuRoutes.BERANDA)
+                                },
                             )
                         },
                     )
@@ -416,11 +430,15 @@ fun SakuKuApp(
                         onToggleNotifAutoSave = viewModel::setNotifAutoSave,
                         onToggleAllowedApp = viewModel::toggleAllowedNotifApp,
                         onSyncNow = { viewModel.syncNow(silent = false) },
-                        onOpenAuth = { navController.navigate(SakuKuRoutes.AUTH) },
+                        onOpenAuth = {
+                            authOpenedManually = true
+                            navController.navigate(SakuKuRoutes.AUTH)
+                        },
                         onSignOut = {
+                            authOpenedManually = true
                             viewModel.signOut()
                             navController.navigate(SakuKuRoutes.AUTH) {
-                                popUpTo(SakuKuRoutes.BERANDA) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
                             }
                         },
                     )
@@ -433,8 +451,13 @@ fun SakuKuApp(
                     val id = entry.arguments?.getString("id") ?: return@composable
                     val txFlow = remember(id) { viewModel.observeTransaction(id) }
                     val txWithItems by txFlow.collectAsStateWithLifecycle(initialValue = null)
+                    var hasLoaded by remember(id) { mutableStateOf(false) }
+                    LaunchedEffect(txFlow) {
+                        txFlow.collect { hasLoaded = true }
+                    }
                     DetailScreen(
                         data = txWithItems,
+                        isLoading = !hasLoaded && txWithItems == null,
                         loadReceiptSignedUrl = viewModel::getReceiptSignedUrl,
                         onBack = { navController.popBackStack() },
                         onEdit = { editId -> navController.navigate(SakuKuRoutes.edit(editId)) },
@@ -453,8 +476,13 @@ fun SakuKuApp(
                     val id = entry.arguments?.getString("id") ?: return@composable
                     val txFlow = remember(id) { viewModel.observeTransaction(id) }
                     val txWithItems by txFlow.collectAsStateWithLifecycle(initialValue = null)
+                    var hasLoaded by remember(id) { mutableStateOf(false) }
+                    LaunchedEffect(txFlow) {
+                        txFlow.collect { hasLoaded = true }
+                    }
                     EditTransaksiScreen(
                         existing = txWithItems?.transaction,
+                        isLoading = !hasLoaded && txWithItems == null,
                         onBack = { navController.popBackStack() },
                         onSave = { existing, judul, nominal, tipe, kategori, kantong, catatan, isPrioritas ->
                             viewModel.updateTransaction(

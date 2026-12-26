@@ -1,6 +1,12 @@
 package com.txttitle.sakuku.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -77,6 +84,7 @@ fun CatatScreen(
         kantong: String,
         catatan: String?,
         isPrioritas: Boolean,
+        onCommitted: () -> Unit,
     ) -> Unit,
 ) {
     val ext = LocalSakuKuColors.current
@@ -88,6 +96,7 @@ fun CatatScreen(
     var catatan by remember { mutableStateOf("") }
     var isPrioritas by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
 
     LaunchedEffect(defaultKantong) {
         if (defaultKantong in KANTONG_LIST && judul.isEmpty() && nominalText.isEmpty()) {
@@ -104,7 +113,8 @@ fun CatatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -119,7 +129,7 @@ fun CatatScreen(
             ) {
                 Text(
                     text = "Catat",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f),
                 )
@@ -251,86 +261,115 @@ fun CatatScreen(
                         onValueChange = { catatan = it.take(240) },
                     )
 
-                    AnimatedVisibility(visible = tipe == "PENGELUARAN") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { isPrioritas = !isPrioritas }
-                                .padding(end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AnimatedVisibility(
+                            visible = tipe == "PENGELUARAN",
+                            enter = expandVertically(
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.Top,
+                            ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                            exit = shrinkVertically(
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                shrinkTowards = Alignment.Top,
+                            ) + fadeOut(animationSpec = tween(durationMillis = 110)),
                         ) {
-                            Checkbox(
-                                checked = isPrioritas,
-                                onCheckedChange = { isPrioritas = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = ext.accent,
-                                    checkmarkColor = ext.onAccent,
-                                ),
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { isPrioritas = !isPrioritas }
+                                    .padding(end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isPrioritas,
+                                    onCheckedChange = { isPrioritas = it },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = ext.accent,
+                                        checkmarkColor = ext.onAccent,
+                                    ),
+                                )
+                                Text(
+                                    text = "Tandai pengeluaran prioritas",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = errorMsg != null,
+                            enter = expandVertically(
+                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.Top,
+                            ) + fadeIn(tween(120)),
+                            exit = shrinkVertically(
+                                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                shrinkTowards = Alignment.Top,
+                            ) + fadeOut(tween(100)),
+                        ) {
                             Text(
-                                text = "Tandai pengeluaran prioritas",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.expense,
+                                modifier = Modifier.padding(bottom = 10.dp),
                             )
                         }
-                    }
 
-                    AnimatedVisibility(visible = errorMsg != null) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.expense,
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            val cleanJudul = judul.trim()
-                            val nominalVal = FormatUtils.parseInputDigits(nominalText)
-                            when {
-                                cleanJudul.isEmpty() -> errorMsg = "Judul catatan wajib diisi."
-                                nominalVal <= 0L -> errorMsg = "Nominal wajib lebih dari Rp 0."
-                                else -> {
-                                    onSave(
-                                        cleanJudul,
-                                        nominalVal,
-                                        tipe,
-                                        kategori,
-                                        kantong,
-                                        catatan.trim().takeIf { it.isNotEmpty() },
-                                        isPrioritas,
-                                    )
-                                    judul = ""
-                                    nominalText = ""
-                                    catatan = ""
-                                    isPrioritas = false
-                                    errorMsg = null
+                        Button(
+                            onClick = {
+                                if (isSaving) return@Button
+                                val cleanJudul = judul.trim()
+                                val nominalVal = FormatUtils.parseInputDigits(nominalText)
+                                when {
+                                    cleanJudul.isEmpty() -> errorMsg = "Judul catatan wajib diisi."
+                                    nominalVal <= 0L -> errorMsg = "Nominal wajib lebih dari Rp 0."
+                                    else -> {
+                                        isSaving = true
+                                        onSave(
+                                            cleanJudul,
+                                            nominalVal,
+                                            tipe,
+                                            kategori,
+                                            kantong,
+                                            catatan.trim().takeIf { it.isNotEmpty() },
+                                            isPrioritas,
+                                        ) {
+                                            isSaving = false
+                                            judul = ""
+                                            nominalText = ""
+                                            catatan = ""
+                                            isPrioritas = false
+                                            errorMsg = null
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                        interactionSource = saveInteraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .pressScale(saveInteraction),
-                        shape = RoundedCornerShape(9999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ext.accent,
-                            contentColor = ext.onAccent,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Simpan Transaksi",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                            },
+                            enabled = !isSaving,
+                            interactionSource = saveInteraction,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .pressScale(saveInteraction),
+                            shape = RoundedCornerShape(9999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.accent,
+                                contentColor = ext.onAccent,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Simpan Transaksi",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }

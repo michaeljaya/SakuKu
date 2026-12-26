@@ -568,19 +568,23 @@ fun LiquidAlert(
                     title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                     ),
                     color = scheme.onSurface,
                 )
                 Text(message, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Capsule(cancel, scheme.onSurface.copy(alpha = 0.09f), scheme.onSurface, Modifier.weight(1f)) { no() }
+                    Capsule(cancel, scheme.onSurface.copy(alpha = 0.09f), scheme.onSurface, Modifier.weight(1f)) {
+                        if (visible) no()
+                    }
                     Capsule(
                         confirm,
                         if (destructive) scheme.error else scheme.primary,
                         if (destructive) scheme.onError else scheme.onPrimary,
                         Modifier.weight(1f)
-                    ) { yes() }
+                    ) {
+                        if (visible) yes()
+                    }
                 }
             }
         }

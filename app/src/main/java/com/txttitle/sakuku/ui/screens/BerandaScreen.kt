@@ -111,10 +111,14 @@ fun BerandaScreen(
     LaunchedEffect(state.prefs.avatarLocalPath, state.prefs.avatarRemotePath) {
         val local = state.prefs.avatarLocalPath
         val remote = state.prefs.avatarRemotePath
-        avatarModel = when {
-            !local.isNullOrBlank() && File(local).exists() -> File(local)
-            !remote.isNullOrBlank() -> loadAvatarSignedUrl(remote)
-            else -> null
+        val localFile = local?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+        if (localFile != null) {
+            avatarModel = localFile
+        } else {
+            avatarModel = null
+            if (!remote.isNullOrBlank()) {
+                avatarModel = loadAvatarSignedUrl(remote)
+            }
         }
     }
     val hide = state.prefs.hideBalance
@@ -512,7 +516,7 @@ fun BerandaScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = if (hide) "Mode Privasi" else "Lihat Semua",
+                    text = "Lihat Semua",
                     style = MaterialTheme.typography.labelMedium,
                     color = ext.accent,
                     modifier = Modifier

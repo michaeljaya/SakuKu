@@ -12,10 +12,11 @@ class ToggleWidgetPrivacyAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        val app = context.applicationContext as SakuKuApplication
+        val appCtx = context.applicationContext
+        val app = appCtx as SakuKuApplication
         val current = runCatching { app.repository.prefs.getCurrent() }.getOrNull()
-        val nextHide = !(current?.hideBalance ?: false)
-        app.repository.prefs.setHideBalance(nextHide)
-        WidgetUpdater.refreshNow(context.applicationContext)
+        val nextHide = !(current?.widgetHideBalance ?: false)
+        app.repository.prefs.setWidgetHideBalance(nextHide)
+        WidgetUpdater.refreshNow(appCtx)
     }
 }

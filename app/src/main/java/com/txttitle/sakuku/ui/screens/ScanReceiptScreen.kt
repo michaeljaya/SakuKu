@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -114,6 +115,7 @@ import com.txttitle.sakuku.ui.theme.LocalSakuKuColors
 import com.txttitle.sakuku.ui.theme.PineDeep
 import com.txttitle.sakuku.ui.theme.PinePrimary
 import com.txttitle.sakuku.ui.theme.TABULAR_NUMS
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -167,6 +169,10 @@ fun ScanReceiptScreen(
     var isPrioritas by remember { mutableStateOf(false) }
     var parsedItems by remember { mutableStateOf<List<ParsedReceiptItemDto>>(emptyList()) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var previewUseCaseRef by remember { mutableStateOf<Preview?>(null) }
+    var isScreenActive by remember { mutableStateOf(true) }
 
     val imageCapture = remember {
         ImageCapture.Builder()
@@ -178,10 +184,40 @@ fun ScanReceiptScreen(
 
     val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     DisposableEffect(Unit) {
-        onDispose { recognizer.close() }
+        onDispose {
+            isScreenActive = false
+            runCatching {
+                val p = previewUseCaseRef
+                if (p != null) {
+                    cameraProviderRef?.unbind(p, imageCapture)
+                } else {
+                    cameraProviderRef?.unbind(imageCapture)
+                }
+            }
+            recognizer.close()
+        }
     }
 
-    fun processImageUri(uri: Uri) {
+    fun clearPreviewAndReset() {
+        val old = previewFile
+        previewFile = null
+        if (old != null && old.exists()) {
+            runCatching { old.delete() }
+        }
+        parseMode = null
+        parseWarning = null
+        isNonReceipt = false
+        parsedItems = emptyList()
+        formError = null
+        processError = null
+        isSaving = false
+    }
+
+    fun processImageUri(uri: Uri, deleteTempFile: File? = null) {
+        if (isProcessing) {
+            deleteTempFile?.let { runCatching { it.delete() } }
+            return
+        }
         scope.launch {
             isProcessing = true
             processError = null
@@ -189,29 +225,35 @@ fun ScanReceiptScreen(
             parseWarning = null
             isNonReceipt = false
             showItemsExpanded = false
+            val oldPreview = previewFile
             try {
                 val compressed = compressReceipt(uri)
+                if (oldPreview != null && oldPreview != compressed && oldPreview.exists()) {
+                    runCatching { oldPreview.delete() }
+                }
                 previewFile = compressed
-                // Crop white thermal paper off the main thread so scanning animation stays smooth
+                // Crop white thermal paper off the main thread so scanning animation stays smooth.
+                // Do not call Bitmap.recycle() manually because ML Kit may still read native memory on cancellation.
                 val ocrText = withContext(Dispatchers.Default) {
-                    runCatching {
+                    try {
                         val decoded = BitmapFactory.decodeFile(compressed.absolutePath)
                         if (decoded != null) {
                             val prepared = prepareReceiptBitmapForOcr(decoded)
-                            try {
-                                val input = InputImage.fromBitmap(prepared, 0)
-                                val result = recognizer.process(input).await()
-                                extractLinesOrderedByRow(result)
-                            } finally {
-                                if (prepared !== decoded) prepared.recycle()
-                                decoded.recycle()
-                            }
+                            val input = InputImage.fromBitmap(prepared, 0)
+                            val result = recognizer.process(input).await()
+                            extractLinesOrderedByRow(result)
                         } else {
                             val input = InputImage.fromFilePath(context, Uri.fromFile(compressed))
                             val result = recognizer.process(input).await()
                             extractLinesOrderedByRow(result)
                         }
-                    }.getOrDefault("")
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: OutOfMemoryError) {
+                        ""
+                    } catch (_: Exception) {
+                        ""
+                    }
                 }
                 // Keep scanning beam visible briefly so capture feedback reads clearly
                 val outcome = parseReceiptSmart(compressed, ocrText)
@@ -229,9 +271,14 @@ fun ScanReceiptScreen(
                 catatan = r.catatan
                 isPrioritas = r.isPrioritas && tipe == "PENGELUARAN"
                 parsedItems = r.items
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: OutOfMemoryError) {
+                processError = "Ukuran foto terlalu besar untuk diproses."
             } catch (e: Exception) {
                 processError = e.message ?: "Gagal memproses foto struk."
             } finally {
+                deleteTempFile?.let { runCatching { if (it.exists()) it.delete() } }
                 isProcessing = false
             }
         }
@@ -261,7 +308,8 @@ fun ScanReceiptScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         // Header bar
         Row(
@@ -285,13 +333,7 @@ fun ScanReceiptScreen(
             )
             if (previewFile != null && !isProcessing) {
                 IconButton(
-                    onClick = {
-                        previewFile = null
-                        parseMode = null
-                        parseWarning = null
-                        isNonReceipt = false
-                        parsedItems = emptyList()
-                    },
+                    onClick = { clearPreviewAndReset() },
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
@@ -326,6 +368,7 @@ fun ScanReceiptScreen(
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener(
                                     {
+                                        if (!isScreenActive || previewFile != null) return@addListener
                                         runCatching {
                                             val provider = cameraProviderFuture.get()
                                             previewView.display?.rotation?.let { rot ->
@@ -334,6 +377,8 @@ fun ScanReceiptScreen(
                                             val preview = Preview.Builder().build().also {
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }
+                                            cameraProviderRef = provider
+                                            previewUseCaseRef = preview
                                             provider.unbindAll()
                                             provider.bindToLifecycle(
                                                 lifecycleOwner,
@@ -413,6 +458,7 @@ fun ScanReceiptScreen(
                     val shutterInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
+                            if (isProcessing) return@Surface
                             if (!hasCameraPermission) {
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
                                 return@Surface
@@ -424,10 +470,11 @@ fun ScanReceiptScreen(
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageSavedCallback {
                                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                        processImageUri(Uri.fromFile(tempFile))
+                                        processImageUri(Uri.fromFile(tempFile), deleteTempFile = tempFile)
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
+                                        runCatching { if (tempFile.exists()) tempFile.delete() }
                                         processError = exception.message ?: "Gagal mengambil foto."
                                     }
                                 },
@@ -594,13 +641,7 @@ fun ScanReceiptScreen(
                                             Text("Isi Manual", color = MaterialTheme.colorScheme.onSurface)
                                         }
                                         Button(
-                                            onClick = {
-                                                previewFile = null
-                                                parseMode = null
-                                                parseWarning = null
-                                                isNonReceipt = false
-                                                parsedItems = emptyList()
-                                            },
+                                            onClick = { clearPreviewAndReset() },
                                             shape = RoundedCornerShape(9999.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = ext.accent,
@@ -688,6 +729,13 @@ fun ScanReceiptScreen(
                                         singleLine = true,
                                         onValueChange = { catatan = it.take(240) },
                                     )
+                                    AnimatedVisibility(visible = !parseWarning.isNullOrBlank() || !processError.isNullOrBlank()) {
+                                        Text(
+                                            text = processError ?: parseWarning.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (processError != null) ext.expense else ext.amber,
+                                        )
+                                    }
                                     AnimatedVisibility(visible = formError != null) {
                                         Text(
                                             text = formError.orEmpty(),
@@ -736,8 +784,13 @@ fun ScanReceiptScreen(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                     ) {
+                                                        val qtyText = if (item.qty % 1.0 == 0.0) {
+                                                            item.qty.toInt().toString()
+                                                        } else {
+                                                            String.format(java.util.Locale.forLanguageTag("id-ID"), "%.2f", item.qty).trimEnd('0').trimEnd(',')
+                                                        }
                                                         Text(
-                                                            text = "${item.nama} (${item.qty.toInt()}x)",
+                                                            text = "${item.nama} (${qtyText}x)",
                                                             style = MaterialTheme.typography.bodySmall,
                                                             color = MaterialTheme.colorScheme.onSurface,
                                                             maxLines = 1,
@@ -774,12 +827,14 @@ fun ScanReceiptScreen(
                     ) {
                         Button(
                             onClick = {
+                                if (isSaving) return@Button
                                 val nominalVal = FormatUtils.parseInputDigits(nominalText)
                                 val cleanJudul = judul.trim()
                                 when {
                                     cleanJudul.isEmpty() -> formError = "Judul tidak boleh kosong."
                                     nominalVal <= 0L -> formError = "Total nominal wajib lebih dari Rp 0."
                                     else -> {
+                                        isSaving = true
                                         onSaveParsed(
                                             cleanJudul,
                                             nominalVal,
@@ -801,6 +856,7 @@ fun ScanReceiptScreen(
                                     }
                                 }
                             },
+                            enabled = !isSaving,
                             interactionSource = saveReceiptInteraction,
                             modifier = Modifier
                                 .fillMaxWidth()
